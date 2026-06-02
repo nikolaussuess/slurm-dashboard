@@ -1,0 +1,41 @@
+<h2>{{FORM_TITLE}}</h2>
+
+<form class="p-4 border" method="post" action="{{FORM_ACTION}}">
+
+    <div class="mb-3">
+        <label for="username" class="form-label">Username</label>
+        {{USERNAME_FIELD}}
+        <div class="form-text">Unix username of the Slurm user.</div>
+    </div>
+
+    <div class="mb-4">
+        <label class="form-label">Accounts</label>
+        <div class="form-text mb-2">
+            Use the radio button to set the default account. Check an account to assign it to the user.
+        </div>
+        {{ACCOUNTS_TABLE}}
+        <div class="form-text mt-1">
+            <strong>Note:</strong> QOS assignments are currently not supported via the Slurm REST API and must be managed with <kbd>sacctmgr</kbd>.
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label for="admin_level" class="form-label">Administrator Level</label>
+        <select class="form-control" name="admin_level" id="admin_level">
+            {{ADMIN_LEVEL_OPTIONS}}
+        </select>
+        <div class="form-text">
+            <kbd>None</kbd>: regular user &mdash;
+            <kbd>Operator</kbd>: can modify most Slurm objects &mdash;
+            <kbd>Administrator</kbd>: full admin rights
+        </div>
+    </div>
+
+    <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
+
+    <div class="mt-3">
+        <button type="submit" class="btn btn-primary">{{SUBMIT_LABEL}}</button>
+        <a href="{{CANCEL_URL}}" class="btn btn-secondary">Cancel</a>
+    </div>
+
+</form>

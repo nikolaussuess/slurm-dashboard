@@ -21,7 +21,9 @@ function cfg_env(string $name, string $default = TO_BE_REPLACED) : string {
 $config = [
 
     /**
-     * Name of the cluster.
+     * Internal Slurm cluster name, as registered in slurmdb (e.g. "mycluster").
+     * This value is used both for display and as the cluster identifier in slurmdb API calls.
+     * It must match the cluster name exactly as shown by: sacctmgr show cluster
      */
     'CLUSTER_NAME' => cfg_env('CLUSTER_NAME'),
 

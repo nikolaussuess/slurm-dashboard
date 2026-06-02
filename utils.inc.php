@@ -98,6 +98,12 @@ function show_errors(array $response) : void {
             addError('<b>' . htmlspecialchars($error['error'], ENT_QUOTES, 'UTF-8') . '</b> (source: ' . htmlspecialchars($error['source'], ENT_QUOTES, 'UTF-8') . ')<br>' . htmlspecialchars($error['description'], ENT_QUOTES, 'UTF-8'));
         }
     }
+    // Warnings (e.g. unknown fields silently ignored by the API) go to the log, not the UI.
+    if(isset($response['warnings']) && !empty($response['warnings'])){
+        foreach ($response['warnings'] as $warning){
+            log_msg('Slurm API warning: ' . $warning['description'] . ' (source: ' . $warning['source'] . ')', LOG_WARNING);
+        }
+    }
 }
 
 function validate_time_limit(string $str): bool {
@@ -129,6 +135,10 @@ function slurmTimeLimitFromString(string $time): array {
 
 function format_nullable_int(?int $value, string $suffix = ''): string {
     return $value === NULL ? '' : (number_format($value, 0, ',', '.') . $suffix);
+}
+
+function is_valid_account_name(string $name): bool {
+    return preg_match('/^[a-z_][a-z0-9_-]{0,254}$/', $name) === 1;
 }
 
 function is_valid_username(string $username): bool {

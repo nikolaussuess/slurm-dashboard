@@ -69,6 +69,42 @@ interface Client{
     function get_account_list(): array;
 
     /**
+     * Returns all Slurm accounts with full details (name, description, organization, coordinators, flags).
+     * @return array Array of raw slurmdb account objects.
+     */
+    function get_accounts(): array;
+
+    /**
+     * Returns details about a specific Slurm account.
+     * @param string $account_name Account name to look up.
+     * @return array Raw slurmdb response with 'accounts' key.
+     */
+    function get_account(string $account_name): array;
+
+    /**
+     * Returns the account-level association for a given account (user field is empty).
+     * Used to read parent_account, shares, and default_qos for the edit form.
+     * @param string $account_name Account name.
+     * @return array|null The association array, or NULL if not found.
+     */
+    function get_account_root_association(string $account_name): ?array;
+
+    /**
+     * Creates or updates a Slurm account in slurmdb.
+     * Saves name/description/organization/coordinators via POST /accounts.
+     * Saves parent_account/shares/default_qos via POST /associations (account-level).
+     * @param string $name Account name.
+     * @param string $description Human-readable description.
+     * @param string $organization Organization name.
+     * @param array $coordinators Flat list of usernames to set as account coordinators.
+     * @param string|null $parent_account Parent account in the hierarchy, or NULL to leave unchanged.
+     * @param int|null $shares Fairshare weight, or NULL to leave unchanged.
+     * @param string|null $default_qos Default QOS for the account association, or NULL to leave unchanged.
+     * @return bool TRUE if all API calls succeeded.
+     */
+    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos): bool;
+
+    /**
      * Query the partition list as a list of strings.
      * @return array List of strings with the partition names.
      */
@@ -79,6 +115,13 @@ interface Client{
      * @return array List of Users as an array of strings with the usernames.
      */
     function get_users_list(): array;
+
+    /**
+     * Returns the list of QOS names.
+     * @return array List of strings with the QOS names.
+     */
+    function get_qos_list(): array;
+
 
     /**
      * Returns more detailed information about a specific job.
@@ -221,6 +264,19 @@ interface Client{
     function get_maintenances() : array;
 
     function get_fairshare(?string $user_name) : array;
+
+    /**
+     * Creates or updates a Slurm user in slurmdb.
+     * Posts all selected associations (Slurm upserts), removes dropped ones, and sets user-level properties.
+     * @param string $username Slurm username.
+     * @param string $default_account Default account for the user.
+     * @param array $new_associations Associations to set, each with keys:
+     *   'account' (string), 'qos' (string[]), 'default_qos' (string).
+     * @param array $old_accounts Flat list of current account names; used to compute removals on edit.
+     * @param string|null $admin_level Administrator level ('None', 'Operator', 'Administrator'), or NULL for 'None'.
+     * @return bool TRUE on success.
+     */
+    function save_user(string $username, string $default_account, array $new_associations = [], array $old_accounts = [], ?string $admin_level = NULL): bool;
 
     function cancel_job(string|int $job_id) : bool;
     function update_job(array $job_data) : bool;

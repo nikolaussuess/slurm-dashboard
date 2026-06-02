@@ -173,6 +173,69 @@ abstract class AbstractClient implements Client {
         return array_column($json['accounts'], 'name');
     }
 
+    function get_accounts(): array {
+        $json = RequestFactory::newRequest()->request_json("accounts", 'slurmdb', static::api_version, 3600);
+        return $json['accounts'] ?? [];
+    }
+
+    function get_account(string $account_name): array {
+        return RequestFactory::newRequest()->request_json("account/{$account_name}", 'slurmdb', static::api_version);
+    }
+
+    function get_account_root_association(string $account_name): ?array {
+        // &user= filters for the account-level association (user="") server-side if the API supports it;
+        // the PHP loop below acts as a fallback in case the API ignores the empty-string filter.
+        $json = RequestFactory::newRequest()->request_json(
+            "associations?account=" . urlencode($account_name) . "&user=", 'slurmdb', static::api_version
+        );
+        foreach ($json['associations'] ?? [] as $assoc) {
+            if (($assoc['user'] ?? '') === '') return $assoc;
+        }
+        return NULL;
+    }
+
+    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos): bool {
+        $account = [
+            'name'         => $name,
+            'description'  => $description,
+            'organization' => $organization,
+        ];
+        // Always include coordinators — sending [] clears existing ones; omitting would leave them unchanged.
+        $account['coordinators'] = array_map(fn($u) => ['name' => $u], $coordinators);
+
+        $json = RequestFactory::newRequest()->request_post_json("accounts", 'slurmdb', static::api_version, ['accounts' => [$account]]);
+        \utils\show_errors($json);
+        $success = empty($json['errors']);
+
+        // Account-level association: parent_account, shares, default_qos.
+        // These are properties of the association row (user="") in slurmdb, not of the account object.
+        if ($parent_account !== NULL || $shares !== NULL || $default_qos !== NULL) {
+            $cluster = config('CLUSTER_NAME');
+
+            $clusters_json  = RequestFactory::newRequest()->request_json("clusters", 'slurmdb', static::api_version, 3600);
+            $known_clusters = array_column($clusters_json['clusters'] ?? [], 'name');
+            if (!empty($known_clusters) && !in_array($cluster, $known_clusters, TRUE)) {
+                throw new \exceptions\ConfigurationError(
+                    "CLUSTER_NAME '$cluster' does not match any Slurm cluster.",
+                    "Known clusters: " . implode(', ', $known_clusters),
+                    "Configuration error: <kbd>CLUSTER_NAME</kbd> must match the internal Slurm cluster name exactly. "
+                    . "Known clusters: <kbd>" . htmlspecialchars(implode('</kbd>, <kbd>', $known_clusters), ENT_QUOTES, 'UTF-8') . "</kbd>"
+                );
+            }
+
+            $assoc = ['account' => $name, 'cluster' => $cluster];
+            if ($parent_account !== NULL) $assoc['parent_account'] = $parent_account;
+            if ($shares !== NULL)         $assoc['shares']         = $shares;
+            if ($default_qos !== NULL)    $assoc['default_qos']    = $default_qos;
+
+            $json = RequestFactory::newRequest()->request_post_json("associations", 'slurmdb', static::api_version, ['associations' => [$assoc]]);
+            \utils\show_errors($json);
+            if (!empty($json['errors'])) $success = FALSE;
+        }
+
+        return $success;
+    }
+
     function get_partition_list(): array {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions
         $json = RequestFactory::newRequest()->request_json("partitions", 'slurm', static::api_version, 3600);
@@ -183,6 +246,76 @@ abstract class AbstractClient implements Client {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurmdb/v0.0.40/users
         $json = RequestFactory::newRequest()->request_json("users", 'slurmdb', static::api_version, 120);
         return array_column($json['users'], 'name');
+    }
+
+    function get_qos_list(): array {
+        $json = RequestFactory::newRequest()->request_json("qos", 'slurmdb', static::api_version, 3600);
+        return array_column($json['qos'], 'name');
+    }
+
+    function save_user(string $username, string $default_account, array $new_associations = [], array $old_accounts = [], ?string $admin_level = NULL): bool {
+        $cluster = config('CLUSTER_NAME');
+
+        // Validate that CLUSTER_NAME matches an actual Slurm cluster name.
+        // config('CLUSTER_NAME') is used both as display name and as the slurmdb cluster identifier;
+        // they must be identical. Response is cached (TTL=3600s) so this adds no per-request overhead.
+        $clusters_json  = RequestFactory::newRequest()->request_json("clusters", 'slurmdb', static::api_version, 3600);
+        $known_clusters = array_column($clusters_json['clusters'] ?? [], 'name');
+        if (!empty($known_clusters) && !in_array($cluster, $known_clusters, TRUE)) {
+            throw new \exceptions\ConfigurationError(
+                "CLUSTER_NAME '$cluster' does not match any Slurm cluster.",
+                "Known clusters: " . implode(', ', $known_clusters),
+                "Configuration error: <kbd>CLUSTER_NAME</kbd> must match the internal Slurm cluster name exactly. "
+                . "Known clusters: <kbd>" . htmlspecialchars(implode('</kbd>, <kbd>', $known_clusters), ENT_QUOTES, 'UTF-8') . "</kbd>"
+            );
+        }
+
+        $success = TRUE;
+
+        // POST /slurmdb/{ver}/users — creates the user if new, updates properties if existing.
+        $user = [
+            'name'    => $username,
+            'default' => ['account' => $default_account],
+        ];
+        if ($admin_level !== NULL)
+            $user['administrator_level'] = [$admin_level]; // slurmdb expects an array here
+
+        $json = RequestFactory::newRequest()->request_post_json("users", 'slurmdb', static::api_version, ['users' => [$user]]);
+        \utils\show_errors($json);
+        if (!empty($json['errors']))
+            $success = FALSE;
+
+        // POST /slurmdb/{ver}/associations — Slurm upserts all selected associations.
+        // QOS fields are intentionally omitted: the REST API (data_parser v0.0.43) does not
+        // expose association QOS in GET responses and rejects them in POST, so QOS must be
+        // managed via sacctmgr directly.
+        if (!empty($new_associations)) {
+            $assoc_list = array_map(fn($assoc) => [
+                'account' => $assoc['account'],
+                'cluster' => $cluster,
+                'user'    => $username,
+            ], $new_associations);
+            $json = RequestFactory::newRequest()->request_post_json("associations", 'slurmdb', static::api_version, ['associations' => $assoc_list]);
+            \utils\show_errors($json);
+            if (!empty($json['errors']))
+                $success = FALSE;
+        }
+
+        // Remove associations no longer in the new set.
+        // Each association must be deleted individually; slurmdb has no bulk-replace endpoint.
+        $new_account_names = array_column($new_associations, 'account');
+        foreach (array_diff($old_accounts, $new_account_names) as $account) {
+            // DELETE /slurmdb/{ver}/associations?user=...&account=...&cluster=...
+            $endpoint = "associations?user=" . urlencode($username)
+                . "&account=" . urlencode($account)
+                . "&cluster=" . urlencode($cluster);
+            $json = RequestFactory::newRequest()->request_delete($endpoint, 'slurmdb', static::api_version);
+            \utils\show_errors($json);
+            if (!empty($json['errors']))
+                $success = FALSE;
+        }
+
+        return $success;
     }
 
     function get_job(string $id) : ?array {

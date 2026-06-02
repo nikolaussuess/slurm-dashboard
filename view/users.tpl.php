@@ -6,7 +6,11 @@ use Exception;
 use TemplateLoader;
 
 function get_users(array $users) : string {
-    $contents = <<<EOF
+    $contents = '';
+    if (\auth\current_user_is_admin())
+        $contents .= '<a href="?action=users&do=add"><button type="button" class="btn btn-success mb-3">Add new user</button></a>';
+
+    $contents .= <<<EOF
 <div class="table-responsive tableFixHead">
     <table class="table" id="usertable-table">
         <thead>
@@ -100,10 +104,98 @@ EOF;
     return $contents;
 }
 
-function get_user(string $user_name, array $user_arr, array $shares) : string {
-    $contents = '<a href="?action=users"><button type="button" class="btn btn-secondary">Back to the user table</button></a>';
+/**
+ * Renders the add-user or edit-user form.
+ * @param bool $is_edit TRUE for edit mode, FALSE for add mode.
+ * @param array|null $user_arr Current user data from slurmdb (only required in edit mode).
+ * @param array $all_accounts All available account names.
+ * @return string Rendered HTML form.
+ */
+function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): string {
+    $current_default_acc = '';
+    $current_admin_level = 'None';
+    $current_accounts    = [];
 
-    $user_name = htmlspecialchars($user_name);
+    if ($is_edit && $user_arr !== NULL) {
+        $current_default_acc = $user_arr['default']['account'] ?? '';
+        // administrator_level is an array; take the first entry (Slurm only sets one).
+        $current_admin_level = $user_arr['administrator_level'][0] ?? 'None';
+        foreach ($user_arr['associations'] as $assoc)
+            $current_accounts[] = $assoc['account'];
+    }
+
+    // Build per-account table rows.
+    $table = '<div class="table-responsive">'
+        . '<table class="table table-sm table-bordered align-middle">'
+        . '<thead class="table-light"><tr>'
+        . '<th style="width:1%">Default</th>'
+        . '<th>Account</th>'
+        . '</tr></thead><tbody>';
+
+    foreach ($all_accounts as $account) {
+        $account_e  = htmlspecialchars($account, ENT_QUOTES, 'UTF-8');
+        // The default account is always treated as enabled (radio implies assignment).
+        $enabled    = in_array($account, $current_accounts, TRUE) || ($account === $current_default_acc);
+        $is_default = ($account === $current_default_acc);
+
+        $radio    = '<input type="radio" class="form-check-input" name="default_account"'
+            . ' value="' . $account_e . '"' . ($is_default ? ' checked' : '') . ' required>';
+        $checkbox = '<input type="checkbox" class="form-check-input"'
+            . ' name="account_enabled[' . $account_e . ']" value="1"' . ($enabled ? ' checked' : '') . '>';
+
+        $table .= '<tr>'
+            . '<td class="text-center">' . $radio . '</td>'
+            . '<td><label class="form-check-label">' . $checkbox . ' ' . $account_e . '</label></td>'
+            . '</tr>';
+    }
+
+    $table .= '</tbody></table></div>';
+
+    // Administrator level options (fixed set defined by Slurm).
+    $admin_level_options = '';
+    foreach (['None', 'Operator', 'Administrator'] as $level) {
+        $level_e  = htmlspecialchars($level, ENT_QUOTES, 'UTF-8');
+        $selected = ($level === $current_admin_level) ? ' selected' : '';
+        $admin_level_options .= "<option value=\"{$level_e}\"{$selected}>{$level_e}</option>\n";
+    }
+
+    if ($is_edit && $user_arr !== NULL) {
+        $username_e     = htmlspecialchars($user_arr['name'], ENT_QUOTES, 'UTF-8');
+        $form_title     = "Edit user " . $username_e;
+        // Username is shown as plain text; the hidden field carries it to the POST handler.
+        $username_field = '<p class="form-control-plaintext mb-0">' . $username_e . '</p>'
+            . '<input type="hidden" name="username" value="' . $username_e . '">';
+        $form_action    = "?action=users&do=edit&user_name=" . $username_e;
+        $submit_label   = "Save Changes";
+        $cancel_url     = "?action=users&user_name=" . $username_e;
+    } else {
+        $form_title     = "Add new user";
+        // The username pattern mirrors \utils\is_valid_username() for early client-side feedback.
+        $username_field = '<input type="text" class="form-control" id="username" name="username"'
+            . ' placeholder="e.g. johndoe" required pattern="[a-z_][a-z0-9_-]{0,31}">';
+        $form_action    = "?action=users&do=add";
+        $submit_label   = "Add User";
+        $cancel_url     = "?action=users";
+    }
+
+    $tpl = new TemplateLoader("edit_user_form.html");
+    $tpl->setParam("FORM_TITLE",          $form_title);
+    $tpl->setParam("FORM_ACTION",         $form_action);
+    $tpl->setParam("USERNAME_FIELD",      $username_field);
+    $tpl->setParam("ACCOUNTS_TABLE",      $table);
+    $tpl->setParam("ADMIN_LEVEL_OPTIONS", $admin_level_options);
+    $tpl->setParam("CSRF_TOKEN",          \auth\get_csrf_token());
+    $tpl->setParam("SUBMIT_LABEL",        $submit_label);
+    $tpl->setParam("CANCEL_URL",          $cancel_url);
+    return $tpl->build();
+}
+
+function get_user(string $user_name, array $user_arr, array $shares) : string {
+    $user_name_e = htmlspecialchars($user_name, ENT_QUOTES, 'UTF-8');
+    $contents  = '<a href="?action=users"><button type="button" class="btn btn-secondary">Back to the user table</button></a>';
+    if (\auth\current_user_is_admin())
+        $contents .= ' <a href="?action=users&do=edit&user_name=' . $user_name_e . '">'
+            . '<button type="button" class="btn btn-primary">Edit user</button></a>';
 
     // Check if user was deleted
     $deleted = FALSE;
@@ -263,7 +355,7 @@ EOF;
     }
 
     $templateBuilder = new TemplateLoader("userinfo.html");
-    $templateBuilder->setParam("USERNAME", $user_name);
+    $templateBuilder->setParam("USERNAME", $user_name_e);
     $templateBuilder->setParam("FULLNAME", $full_name);
     $templateBuilder->setParam("DEPARTMENT", $department);
     $templateBuilder->setParam("MAIL", $mail);

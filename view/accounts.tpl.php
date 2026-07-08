@@ -64,28 +64,27 @@ EOF;
  * @param string $account_name Account name.
  * @param array $account_arr Raw slurmdb account object.
  * @param array|null $root_assoc Account-level association (user=""), or NULL if unavailable.
+ * @param string[] $account_users Sorted list of usernames with an association under this account.
  * @return string Rendered HTML.
  */
-function get_account_view(string $account_name, array $account_arr, ?array $root_assoc): string {
+function get_account_view(string $account_name, array $account_arr, ?array $root_assoc, array $account_users = []): string {
     $name_e = htmlspecialchars($account_name, ENT_QUOTES, 'UTF-8');
 
     $contents  = '<a href="?action=accounts"><button type="button" class="btn btn-secondary">Back to accounts</button></a>';
     if (\auth\current_user_is_admin())
         $contents .= ' <a href="?action=accounts&do=edit&account_name=' . $name_e . '">'
-            . '<button type="button" class="btn btn-primary">Edit account</button></a>';
+            . '<button type="button" class="btn btn-primary">Edit account</button></a>'
+            . ' <a href="?action=accounts&do=delete&account_name=' . $name_e . '">'
+            . '<button type="button" class="btn btn-danger">Delete account</button></a>';
 
     $deleted = in_array('DELETED', $account_arr['flags'] ?? [], TRUE);
     $status  = $deleted
         ? '<span style="color: red">&#10007;</span> deleted'
         : '<span style="color: darkgreen">&#9989;</span> active';
 
-    // $root_assoc may be NULL if the API did not return an account-level association.
-    $assoc    = $root_assoc ?? [];
     $desc_e   = htmlspecialchars($account_arr['description'] ?? '', ENT_QUOTES, 'UTF-8');
     $org_e    = htmlspecialchars($account_arr['organization'] ?? '', ENT_QUOTES, 'UTF-8');
-    $parent_e = htmlspecialchars($assoc['parent_account'] ?? '', ENT_QUOTES, 'UTF-8');
-    $shares   = isset($assoc['shares']) ? (int)$assoc['shares'] : NULL;
-    $def_qos  = htmlspecialchars($assoc['default_qos'] ?? '', ENT_QUOTES, 'UTF-8');
+    $parent_e = htmlspecialchars(($root_assoc ?? [])['parent_account'] ?? '', ENT_QUOTES, 'UTF-8');
 
     $contents .= '<table class="table table-bordered mt-3" style="max-width: 600px">';
     $contents .= '<tr><th>Name</th><td><code>' . $name_e . '</code></td></tr>';
@@ -93,8 +92,6 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
     $contents .= '<tr><th>Description</th><td>' . ($desc_e !== '' ? $desc_e : '<i>–</i>') . '</td></tr>';
     $contents .= '<tr><th>Organization</th><td>' . ($org_e !== '' ? $org_e : '<i>–</i>') . '</td></tr>';
     $contents .= '<tr><th>Parent Account</th><td>' . ($parent_e !== '' ? $parent_e : '<i>–</i>') . '</td></tr>';
-    $contents .= '<tr><th>Fairshare (Shares)</th><td>' . ($shares !== NULL ? $shares : '<i>–</i>') . '</td></tr>';
-    $contents .= '<tr><th>Default QOS</th><td>' . ($def_qos !== '' ? $def_qos : '<i>–</i>') . '</td></tr>';
 
     // Coordinators
     $coordinators = $account_arr['coordinators'] ?? [];
@@ -110,7 +107,38 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
 
     $contents .= '</table>';
 
+    $contents .= '<h5 class="mt-4">Users</h5>';
+    if (empty($account_users)) {
+        $contents .= '<p class="text-muted">No users are associated with this account.</p>';
+    } else {
+        $contents .= '<ul>';
+        foreach ($account_users as $user) {
+            $user_e    = htmlspecialchars($user, ENT_QUOTES, 'UTF-8');
+            $contents .= '<li><a href="?action=users&user_name=' . $user_e . '">' . $user_e . '</a></li>';
+        }
+        $contents .= '</ul>';
+    }
+
     return $contents;
+}
+
+/**
+ * Renders the delete-account confirmation form.
+ * @param string $account_name Name of the account to delete.
+ * @return string Rendered HTML.
+ */
+function get_delete_account_confirm(string $account_name): string {
+    $name_e = htmlspecialchars($account_name, ENT_QUOTES, 'UTF-8');
+    $cancel = '?action=accounts&account_name=' . $name_e;
+    return '<div class="alert alert-danger" role="alert">'
+        . '<strong>Delete account <code>' . $name_e . '</code>?</strong><br>'
+        . 'This will permanently remove the account and all its associations from slurmdb.'
+        . '</div>'
+        . '<form method="post" action="?action=accounts&do=delete&account_name=' . $name_e . '">'
+        . '<input type="hidden" name="csrf_token" value="' . \auth\get_csrf_token() . '">'
+        . '<button type="submit" class="btn btn-danger">Yes, really delete</button>'
+        . ' <a href="' . $cancel . '" class="btn btn-secondary">Cancel</a>'
+        . '</form>';
 }
 
 /**
@@ -119,54 +147,49 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
  * @param array|null $account_arr Current account object from slurmdb (edit mode only).
  * @param array|null $root_assoc Current account-level association (edit mode only).
  * @param array $all_accounts All existing account names (for parent select).
- * @param array $all_users All existing Slurm usernames (for coordinators multiselect).
  * @param array $all_qos All existing QOS names (for default_qos select).
  * @return string Rendered HTML form.
  */
-function get_account_form(bool $is_edit, ?array $account_arr, ?array $root_assoc, array $all_accounts, array $all_users, array $all_qos): string {
-    $current_desc        = '';
-    $current_org         = '';
-    $current_parent      = '';
-    $current_shares      = '';
-    $current_default_qos = '';
-    $current_coordinators = [];
+function get_account_form(bool $is_edit, ?array $account_arr, ?array $root_assoc, array $all_accounts, array $all_qos): string {
+    $current_desc = '';
+    $current_org  = '';
 
     if ($is_edit && $account_arr !== NULL) {
         // $root_assoc may be NULL if the API did not return an account-level association.
-        $assoc               = $root_assoc ?? [];
-        $current_desc        = $account_arr['description'] ?? '';
-        $current_org         = $account_arr['organization'] ?? '';
-        $current_parent      = $assoc['parent_account'] ?? '';
-        $current_shares      = isset($assoc['shares']) ? (int)$assoc['shares'] : '';
-        $current_default_qos = $assoc['default_qos'] ?? '';
-        foreach ($account_arr['coordinators'] ?? [] as $c)
-            $current_coordinators[] = $c['name'] ?? $c['user'] ?? '';
+        $assoc        = $root_assoc ?? [];
+        $current_desc = $account_arr['description'] ?? '';
+        $current_org  = $account_arr['organization'] ?? '';
     }
 
-    // Parent account <select>: first option is "— none / keep current —".
-    $parent_options = '<option value=""' . ($current_parent === '' ? ' selected' : '') . '>&mdash; (none) &mdash;</option>';
-    foreach ($all_accounts as $acc) {
-        if ($is_edit && $account_arr !== NULL && $acc === $account_arr['name'])
-            continue; // Cannot be its own parent.
-        $acc_e    = htmlspecialchars($acc, ENT_QUOTES, 'UTF-8');
-        $selected = ($acc === $current_parent) ? ' selected' : '';
-        $parent_options .= "<option value=\"{$acc_e}\"{$selected}>{$acc_e}</option>";
-    }
-
-    // Default QOS <select>: first option is "— none / keep current —".
-    $qos_options = '<option value=""' . ($current_default_qos === '' ? ' selected' : '') . '>&mdash; (none) &mdash;</option>';
-    foreach ($all_qos as $qos) {
-        $qos_e    = htmlspecialchars($qos, ENT_QUOTES, 'UTF-8');
-        $selected = ($qos === $current_default_qos) ? ' selected' : '';
-        $qos_options .= "<option value=\"{$qos_e}\"{$selected}>{$qos_e}</option>";
-    }
-
-    // Coordinators <option> list for multiselect.
-    $coord_options = '';
-    foreach ($all_users as $user) {
-        $user_e   = htmlspecialchars($user, ENT_QUOTES, 'UTF-8');
-        $selected = in_array($user, $current_coordinators, TRUE) ? ' selected' : '';
-        $coord_options .= "<option value=\"{$user_e}\"{$selected}>{$user_e}</option>";
+    // Association fields (parent, shares, default QOS) are only shown for new accounts.
+    // The Slurm REST API v0.0.43 does not support modifying these fields for existing accounts.
+    if (!$is_edit) {
+        $parent_options = '<option value="">&mdash; (none) &mdash;</option>';
+        foreach ($all_accounts as $acc) {
+            $acc_e          = htmlspecialchars($acc, ENT_QUOTES, 'UTF-8');
+            $parent_options .= "<option value=\"{$acc_e}\">{$acc_e}</option>";
+        }
+        $qos_options = '<option value="">&mdash; (none) &mdash;</option>';
+        foreach ($all_qos as $qos) {
+            $qos_e       = htmlspecialchars($qos, ENT_QUOTES, 'UTF-8');
+            $qos_options .= "<option value=\"{$qos_e}\">{$qos_e}</option>";
+        }
+        $assoc_fields = '    <div class="mb-3">'
+            . '<label for="parent_account" class="form-label">Parent Account</label>'
+            . '<select class="form-control" id="parent_account" name="parent_account">' . $parent_options . '</select>'
+            . '<div class="form-text">Account that this account is a child of in the hierarchy.</div>'
+            . '</div>' . "\n"
+            . '    <div class="mb-3">'
+            . '<label for="shares" class="form-label">Fairshare (Shares)</label>'
+            . '<input type="number" class="form-control" id="shares" name="shares" value="" min="0" style="max-width: 200px">'
+            . '<div class="form-text">Relative fairshare weight of this account.</div>'
+            . '</div>' . "\n"
+            . '    <div class="mb-3">'
+            . '<label for="default_qos" class="form-label">Default QOS</label>'
+            . '<select class="form-control" id="default_qos" name="default_qos">' . $qos_options . '</select>'
+            . '</div>';
+    } else {
+        $assoc_fields = '';
     }
 
     if ($is_edit && $account_arr !== NULL) {
@@ -192,10 +215,7 @@ function get_account_form(bool $is_edit, ?array $account_arr, ?array $root_assoc
     $tpl->setParam('NAME_FIELD',              $name_field);
     $tpl->setParam('DESCRIPTION',             htmlspecialchars($current_desc, ENT_QUOTES, 'UTF-8'));
     $tpl->setParam('ORGANIZATION',            htmlspecialchars($current_org,  ENT_QUOTES, 'UTF-8'));
-    $tpl->setParam('PARENT_ACCOUNT_OPTIONS',  $parent_options);
-    $tpl->setParam('SHARES',                  (string)$current_shares);
-    $tpl->setParam('DEFAULT_QOS_OPTIONS',     $qos_options);
-    $tpl->setParam('COORDINATORS_OPTIONS',    $coord_options);
+    $tpl->setParam('ASSOC_FIELDS',            $assoc_fields);
     $tpl->setParam('CSRF_TOKEN',              \auth\get_csrf_token());
     $tpl->setParam('SUBMIT_LABEL',            $submit_label);
     $tpl->setParam('CANCEL_URL',              $cancel_url);

@@ -243,6 +243,20 @@ abstract class AbstractClient implements Client {
         return RequestFactory::newRequest()->request_json("account/{$account_name}", 'slurmdb', static::api_version);
     }
 
+    function get_account_users(string $account_name): array {
+        $json  = RequestFactory::newRequest()->request_json(
+            "associations?account=" . urlencode($account_name), 'slurmdb', static::api_version
+        );
+        $users = [];
+        foreach ($json['associations'] ?? [] as $assoc) {
+            $user = $assoc['user'] ?? '';
+            if ($user !== '')
+                $users[] = $user;
+        }
+        sort($users);
+        return array_unique($users);
+    }
+
     function get_account_root_association(string $account_name): ?array {
         // TODO
         // &user= filters for the account-level association (user="") server-side if the API supports it;
@@ -256,25 +270,12 @@ abstract class AbstractClient implements Client {
         return NULL;
     }
 
-    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos): bool {
-        // TODO
-        $account = [
-            'name'         => $name,
-            'description'  => $description,
-            'organization' => $organization,
-        ];
-        // Always include coordinators — sending [] clears existing ones; omitting would leave them unchanged.
-        $account['coordinators'] = array_map(fn($u) => ['name' => $u], $coordinators);
+    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos, bool $is_new = FALSE): bool {
+        $cluster = config('CLUSTER_NAME');
 
-        $json = RequestFactory::newRequest()->request_post_json("accounts", 'slurmdb', static::api_version, ['accounts' => [$account]]);
-        \utils\show_errors($json);
-        $success = empty($json['errors']);
-
-        // Account-level association: parent_account, shares, default_qos.
-        // These are properties of the association row (user="") in slurmdb, not of the account object.
-        if ($parent_account !== NULL || $shares !== NULL || $default_qos !== NULL) {
-            $cluster = config('CLUSTER_NAME');
-
+        if ($is_new) {
+            // POST /accounts_association/ creates the account object and its root association in one call.
+            // Field names in assoc_rec_set differ from v0.0.43_assoc: parent/fairshare/defaultqos (not parent_account/shares_raw/default.qos).
             $clusters_json  = RequestFactory::newRequest()->request_json("clusters", 'slurmdb', static::api_version, 3600);
             $known_clusters = array_column($clusters_json['clusters'] ?? [], 'name');
             if (!empty($known_clusters) && !in_array($cluster, $known_clusters, TRUE)) {
@@ -286,17 +287,41 @@ abstract class AbstractClient implements Client {
                 );
             }
 
-            $assoc = ['account' => $name, 'cluster' => $cluster];
-            if ($parent_account !== NULL) $assoc['parent_account'] = $parent_account;
-            if ($shares !== NULL)         $assoc['shares']         = $shares;
-            if ($default_qos !== NULL)    $assoc['default_qos']    = $default_qos;
+            $assoc_condition = ['accounts' => [$name], 'clusters' => [$cluster]];
 
-            $json = RequestFactory::newRequest()->request_post_json("associations", 'slurmdb', static::api_version, ['associations' => [$assoc]]);
+            // Only include 'association' when there is at least one field to set.
+            // json_encode([]) produces a JSON array "[]", not an object "{}"; omitting is safer.
+            $assoc_rec = [];
+            if ($parent_account !== NULL)
+                $assoc_rec['parent']     = $parent_account;
+            if ($shares !== NULL)
+                $assoc_rec['fairshare']  = $shares;
+            if ($default_qos !== NULL)
+                $assoc_rec['defaultqos'] = $default_qos;
+            if (!empty($assoc_rec))
+                $assoc_condition['association'] = $assoc_rec;
+
+            $body = [
+                'association_condition' => $assoc_condition,
+                'account' => [
+                    'description'  => $description,
+                    'organization' => $organization,
+                ],
+            ];
+            $json = RequestFactory::newRequest()->request_post_json("accounts_association", 'slurmdb', static::api_version, $body);
             \utils\show_errors($json);
-            if (!empty($json['errors'])) $success = FALSE;
+            return empty($json['errors']);
         }
 
-        return $success;
+        // Edit path: POST /accounts/ with {"accounts": [...]} — the only format that reliably
+        // updates existing accounts. The documented association_condition+account format causes
+        // "Unable to resolve path" on this slurmrestd version.
+        // Fairshare, defaultqos, and parent_account cannot be changed for existing accounts via REST API.
+        $json = RequestFactory::newRequest()->request_post_json("accounts", 'slurmdb', static::api_version, [
+            'accounts' => [['name' => $name, 'description' => $description, 'organization' => $organization]],
+        ]);
+        \utils\show_errors($json);
+        return empty($json['errors']);
     }
 
     /** @inheritDoc */
@@ -381,14 +406,18 @@ abstract class AbstractClient implements Client {
             $success = FALSE;
 
         // POST /slurmdb/{ver}/associations — Slurm upserts all selected associations.
+        // is_default marks the chosen account as the user's default at the association level,
+        // which is how Slurm actually stores the default account (POST /users/ with default.account
+        // is add-only and silently ignored for existing users).
         // QOS fields are intentionally omitted: the REST API (data_parser v0.0.43) does not
         // expose association QOS in GET responses and rejects them in POST, so QOS must be
         // managed via sacctmgr directly.
         if (!empty($new_associations)) {
             $assoc_list = array_map(fn($assoc) => [
-                'account' => $assoc['account'],
-                'cluster' => $cluster,
-                'user'    => $username,
+                'account'    => $assoc['account'],
+                'cluster'    => $cluster,
+                'user'       => $username,
+                'is_default' => $assoc['account'] === $default_account,
             ], $new_associations);
             $json = RequestFactory::newRequest()->request_post_json("associations", 'slurmdb', static::api_version, ['associations' => $assoc_list]);
             \utils\show_errors($json);
@@ -642,6 +671,62 @@ abstract class AbstractClient implements Client {
         return array_filter($raw_array['reservations'], function ($res){
             return isset($res['flags']) && in_array("MAINT", $res['flags']);
         });
+    }
+
+    /** @inheritDoc */
+    function create_user(string $username, string $default_account, array $new_associations, ?string $admin_level): bool {
+        $cluster      = config('CLUSTER_NAME');
+        $new_accounts = array_column($new_associations, 'account');
+
+        // Remove associations on the configured cluster that are not in the new set.
+        // POST /users_association/ is add-only — old associations are not removed automatically.
+        $existing = RequestFactory::newRequest()->request_json(
+            "associations?user=" . urlencode($username) . "&cluster=" . urlencode($cluster),
+            'slurmdb', static::api_version, FALSE
+        );
+        foreach ($existing['associations'] ?? [] as $assoc) {
+            $account = $assoc['account'] ?? '';
+            if ($account === '' || in_array($account, $new_accounts, TRUE))
+                continue;
+            $endpoint = "associations?user=" . urlencode($username)
+                . "&account=" . urlencode($account)
+                . "&cluster=" . urlencode($cluster);
+            $json = RequestFactory::newRequest()->request_delete($endpoint, 'slurmdb', static::api_version);
+            \utils\show_errors($json);
+            if (!empty($json['errors']))
+                return FALSE;
+        }
+
+        $body = [
+            'association_condition' => [
+                'accounts' => $new_accounts,
+                'clusters' => [$cluster],
+                'users'    => [$username],
+            ],
+            'user' => [
+                'defaultaccount' => $default_account,
+            ],
+        ];
+        if ($admin_level !== NULL && $admin_level !== 'None')
+            $body['user']['adminlevel'] = [$admin_level];
+
+        $json = RequestFactory::newRequest()->request_post_json("users_association", 'slurmdb', static::api_version, $body);
+        \utils\show_errors($json);
+        return empty($json['errors']);
+    }
+
+    /** @inheritDoc */
+    function delete_account(string $account_name): bool {
+        $json = RequestFactory::newRequest()->request_delete("account/{$account_name}", 'slurmdb', static::api_version);
+        \utils\show_errors($json);
+        return empty($json['errors']);
+    }
+
+    /** @inheritDoc */
+    function delete_user(string $user_name): bool {
+        $json = RequestFactory::newRequest()->request_delete("user/{$user_name}", 'slurmdb', static::api_version);
+        \utils\show_errors($json);
+        return empty($json['errors']);
     }
 
     /** @inheritDoc */

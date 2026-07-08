@@ -94,19 +94,27 @@ interface Client{
     function get_account_root_association(string $account_name): ?array;
 
     /**
+     * Returns the sorted, unique list of usernames that have an association under the given account.
+     * @param string $account_name Account name.
+     * @return string[] Sorted array of username strings.
+     */
+    function get_account_users(string $account_name): array;
+
+    /**
      * Creates or updates a Slurm account in slurmdb.
-     * Saves name/description/organization/coordinators via POST /accounts.
-     * Saves parent_account/shares/default_qos via POST /associations (account-level).
+     * Create path (is_new=TRUE): POST /accounts_association (account + root association in one call).
+     * Edit path (is_new=FALSE): POST /accounts for description/organization, POST /associations for parent/shares/default_qos.
      * @param string $name Account name.
      * @param string $description Human-readable description.
      * @param string $organization Organization name.
-     * @param array $coordinators Flat list of usernames to set as account coordinators.
+     * @param array $coordinators Ignored — coordinators are not settable via the REST API.
      * @param string|null $parent_account Parent account in the hierarchy, or NULL to leave unchanged.
      * @param int|null $shares Fairshare weight, or NULL to leave unchanged.
      * @param string|null $default_qos Default QOS for the account association, or NULL to leave unchanged.
+     * @param bool $is_new TRUE when creating a new account, FALSE for updates.
      * @return bool TRUE if all API calls succeeded.
      */
-    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos): bool;
+    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos, bool $is_new = FALSE): bool;
 
     /**
      * Query the partition list as a list of strings.
@@ -294,6 +302,30 @@ interface Client{
      * @return bool TRUE on success.
      */
     function save_user(string $username, string $default_account, array $new_associations = [], array $old_accounts = [], ?string $admin_level = NULL): bool;
+
+    /**
+     * Create a new Slurm user with associations via POST /users_association/.
+     * @param string $username Slurm username.
+     * @param string $default_account Default account for the user.
+     * @param array $new_associations Associations to set, each with key 'account'.
+     * @param ?string $admin_level Administrator level ('None', 'Operator', 'Administrator'), or NULL for 'None'.
+     * @return bool TRUE on success, FALSE if slurmrestd reported errors.
+     */
+    function create_user(string $username, string $default_account, array $new_associations, ?string $admin_level): bool;
+
+    /**
+     * Delete a Slurm account from slurmdb.
+     * @param string $account_name Name of the account to delete.
+     * @return bool TRUE on success, FALSE if slurmrestd reported errors.
+     */
+    function delete_account(string $account_name): bool;
+
+    /**
+     * Delete a Slurm user from slurmdb.
+     * @param string $user_name Name of the user to delete.
+     * @return bool TRUE on success, FALSE if slurmrestd reported errors.
+     */
+    function delete_user(string $user_name): bool;
 
     /**
      * Cancel a job.

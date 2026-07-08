@@ -292,11 +292,6 @@ if( isset($_SESSION['USER']) ){
                 $default_account = $_POST['default_account'] ?? '';
                 $admin_level     = $_POST['admin_level']      ?? 'None';
 
-                if (empty($default_account)) {
-                    http_response_code(400);
-                    addError("A default account is required.");
-                    break;
-                }
                 if ( ! in_array($admin_level, ['None', 'Operator', 'Administrator'], TRUE)) {
                     http_response_code(400);
                     addError("Invalid administrator level.");
@@ -304,6 +299,13 @@ if( isset($_SESSION['USER']) ){
                 }
 
                 $valid_accounts = $dao->get_account_list();
+
+                if (empty($default_account) || ! in_array($default_account, $valid_accounts, TRUE)) {
+                    http_response_code(400);
+                    addError("A valid default account is required.");
+                    $contents .= \view\actions\get_user_form(FALSE, NULL, $valid_accounts);
+                    break;
+                }
 
                 // Build associations from the authoritative account list — keys from POST are never
                 // trusted directly; we iterate server-side accounts and look up submitted values.
@@ -316,30 +318,88 @@ if( isset($_SESSION['USER']) ){
                     $new_associations[] = ['account' => $account];
                 }
 
-                // Prevent silent overwrite of an existing active user (Slurm API upserts on POST /users).
-                $existing = $dao->get_user($new_username);
-                $already_exists = !empty($existing['users']) &&
-                    ! (isset($existing['users'][0]['flags']) && in_array('DELETED', $existing['users'][0]['flags'], TRUE));
-                if ($already_exists) {
-                    http_response_code(409);
-                    addError("User " . htmlspecialchars($new_username, ENT_QUOTES, 'UTF-8') . " already exists. Use the edit form to modify an existing user.");
-                    break;
+                // Block re-adding an active user; allow re-adding a deleted one via create_user().
+                $existing      = $dao->get_user($new_username, TRUE);
+                $existing_user = $existing['users'][0] ?? NULL;
+                if ($existing_user !== NULL) {
+                    $is_deleted = in_array('DELETED', $existing_user['flags'] ?? [], TRUE);
+                    if (!$is_deleted) {
+                        http_response_code(409);
+                        addError("User " . htmlspecialchars($new_username, ENT_QUOTES, 'UTF-8') . " already exists. Use the edit form to modify an existing user.");
+                        break;
+                    }
                 }
 
-                if ($dao->save_user($new_username, $default_account, $new_associations, [], $admin_level)) {
+                if ($dao->create_user($new_username, $default_account, $new_associations, $admin_level)) {
                     addSuccess("User " . htmlspecialchars($new_username, ENT_QUOTES, 'UTF-8') . " created successfully.");
                     log_msg("Admin '{$_SESSION['USER']}' created Slurm user '$new_username'",
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
-                    $cache->delete("slurmdb/users?with_assocs&with_deleted");
-                    $cache->delete("slurmdb/users");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs&with_deleted");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/user/{$new_username}?with_assocs");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/user/{$new_username}?with_assocs&with_deleted");
                     // Show the new user's profile rather than the full list.
                     $created = $dao->get_user($new_username, TRUE);
-                    $contents .= \view\actions\get_user($new_username, $created['users'][0], $dao->get_fairshare($new_username));
+                    if (!empty($created['users']))
+                        $contents .= \view\actions\get_user($new_username, $created['users'][0], $dao->get_fairshare($new_username));
+                    else
+                        $contents .= \view\actions\get_users($dao->get_users());
                 } else {
                     addError("Something went wrong when creating user " . htmlspecialchars($new_username, ENT_QUOTES, 'UTF-8') . ".");
                     // Re-show the form so the admin can correct or retry without losing context.
                     $contents .= \view\actions\get_user_form(FALSE, NULL, $valid_accounts);
+                }
+                break;
+            }
+
+            // Delete user
+            if ($do === 'delete') {
+
+                if ( ! \auth\current_user_is_admin()) {
+                    http_response_code(403);
+                    addError("Only administrators are allowed to delete users.");
+                    break;
+                }
+                if ( ! \client\utils\jwt\JwtAuthentication::is_supported()) {
+                    http_response_code(503);
+                    addError("Deleting users requires JWT authentication. Please enable it in the configuration.");
+                    break;
+                }
+                if ( ! isset($_GET['user_name']) || ! \utils\is_valid_username($_GET['user_name'])) {
+                    http_response_code(400);
+                    addError("No valid user name provided.");
+                    break;
+                }
+                $del_username = $_GET['user_name'];
+
+                if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                    $title    = "Delete user " . htmlspecialchars($del_username, ENT_QUOTES, 'UTF-8');
+                    $contents .= \view\actions\get_delete_user_confirm($del_username);
+                    break;
+                }
+
+                if (!isset($_POST['csrf_token']) || !\auth\validate_csrf_token($_POST['csrf_token'])) {
+                    http_response_code(403);
+                    addError("Invalid request (CSRF token mismatch).");
+                    log_msg("CSRF token mismatch on action 'delete user' for '{$_SESSION['USER']}' from " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                        LOG_WARNING, LOG_MODE_PHP | LOG_MODE_SYSLOG);
+                    break;
+                }
+
+                if ($dao->delete_user($del_username)) {
+                    addSuccess("User " . htmlspecialchars($del_username, ENT_QUOTES, 'UTF-8') . " deleted.");
+                    log_msg("Admin '{$_SESSION['USER']}' deleted Slurm user '$del_username'",
+                        LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
+                    $cache = \cache\CacheWrapper::getInstance();
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs&with_deleted");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/user/{$del_username}?with_assocs");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/user/{$del_username}?with_assocs&with_deleted");
+                    $contents .= \view\actions\get_users($dao->get_users());
+                } else {
+                    addError("Something went wrong when deleting user " . htmlspecialchars($del_username, ENT_QUOTES, 'UTF-8') . ".");
+                    $contents .= \view\actions\get_delete_user_confirm($del_username);
                 }
                 break;
             }
@@ -373,6 +433,15 @@ if( isset($_SESSION['USER']) ){
                     break;
                 }
                 $edit_user_arr = $edit_user_slurm['users'][0];
+
+                if (in_array('DELETED', $edit_user_arr['flags'] ?? [], TRUE)) {
+                    http_response_code(409);
+                    addError("User " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8') . " is deleted. "
+                        . "Editing a deleted user via the dashboard corrupts the slurmdb entry. "
+                        . "Please reactivate the user via <kbd>sacctmgr</kbd> first.");
+                    break;
+                }
+
                 $title = "Edit user " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8');
 
                 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -396,11 +465,6 @@ if( isset($_SESSION['USER']) ){
                 $default_account = $_POST['default_account'] ?? '';
                 $admin_level     = $_POST['admin_level']      ?? 'None';
 
-                if (empty($default_account)) {
-                    http_response_code(400);
-                    addError("A default account is required.");
-                    break;
-                }
                 if ( ! in_array($admin_level, ['None', 'Operator', 'Administrator'], TRUE)) {
                     http_response_code(400);
                     addError("Invalid administrator level.");
@@ -408,6 +472,13 @@ if( isset($_SESSION['USER']) ){
                 }
 
                 $valid_accounts = $dao->get_account_list();
+
+                if (empty($default_account) || ! in_array($default_account, $valid_accounts, TRUE)) {
+                    http_response_code(400);
+                    addError("A valid default account is required.");
+                    $contents .= \view\actions\get_user_form(TRUE, $edit_user_arr, $valid_accounts);
+                    break;
+                }
 
                 // Build associations from the authoritative account list.
                 $new_associations = [];
@@ -420,17 +491,25 @@ if( isset($_SESSION['USER']) ){
                 }
 
                 // Extract current associations for diff computation inside save_user().
-                $old_accounts = array_column($edit_user_arr['associations'], 'account');
+                // Only consider associations on the configured cluster — the user may have
+                // associations on other clusters that must not be touched.
+                $old_accounts = array_column(
+                    array_filter(
+                        $edit_user_arr['associations'] ?? [],
+                        fn($a) => ($a['cluster'] ?? '') === config('CLUSTER_NAME')
+                    ),
+                    'account'
+                );
 
                 if ($dao->save_user($edit_username, $default_account, $new_associations, $old_accounts, $admin_level)) {
                     addSuccess("User " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8') . " updated successfully.");
                     log_msg("Admin '{$_SESSION['USER']}' updated Slurm user '$edit_username'",
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
-                    $cache->delete("slurmdb/users?with_assocs&with_deleted");
-                    $cache->delete("slurmdb/users");
-                    $cache->delete("slurmdb/user/{$edit_username}?with_assocs");
-                    $cache->delete("slurmdb/user/{$edit_username}?with_assocs&with_deleted");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs&with_deleted");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/user/{$edit_username}?with_assocs");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/user/{$edit_username}?with_assocs&with_deleted");
                     // Re-fetch updated user data to show the refreshed profile.
                     $updated = $dao->get_user($edit_username, TRUE);
                     $contents .= \view\actions\get_user($edit_username, $updated['users'][0], $dao->get_fairshare($edit_username));
@@ -510,7 +589,7 @@ if( isset($_SESSION['USER']) ){
 
                 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                     $contents .= \view\actions\get_account_form(FALSE, NULL, NULL,
-                        $dao->get_account_list(), $dao->get_users_list(), $dao->get_qos_list());
+                        $dao->get_account_list(), $dao->get_qos_list());
                     break;
                 }
 
@@ -525,7 +604,7 @@ if( isset($_SESSION['USER']) ){
                     http_response_code(400);
                     addError("Invalid account name.");
                     $contents .= \view\actions\get_account_form(FALSE, NULL, NULL,
-                        $dao->get_account_list(), $dao->get_users_list(), $dao->get_qos_list());
+                        $dao->get_account_list(), $dao->get_qos_list());
                     break;
                 }
 
@@ -537,7 +616,7 @@ if( isset($_SESSION['USER']) ){
                     http_response_code(409);
                     addError("Account " . htmlspecialchars($new_account_name, ENT_QUOTES, 'UTF-8') . " already exists. Use the edit form to modify it.");
                     $contents .= \view\actions\get_account_form(FALSE, NULL, NULL,
-                        $dao->get_account_list(), $dao->get_users_list(), $dao->get_qos_list());
+                        $dao->get_account_list(), $dao->get_qos_list());
                     break;
                 }
 
@@ -550,7 +629,6 @@ if( isset($_SESSION['USER']) ){
 
                 $valid_accounts = $dao->get_account_list();
                 $valid_qos      = $dao->get_qos_list();
-                $valid_users    = $dao->get_users_list();
 
                 $validation_failed = FALSE;
                 if ($parent !== NULL && !in_array($parent, $valid_accounts, TRUE)) {
@@ -565,31 +643,27 @@ if( isset($_SESSION['USER']) ){
                 }
                 if ($validation_failed) {
                     $contents .= \view\actions\get_account_form(FALSE, NULL, NULL,
-                        $valid_accounts, $valid_users, $valid_qos);
+                        $valid_accounts, $valid_qos);
                     break;
                 }
 
-                $coordinators = [];
-                foreach (is_array($_POST['coordinators'] ?? NULL) ? $_POST['coordinators'] : [] as $u) {
-                    if (in_array($u, $valid_users, TRUE)) $coordinators[] = $u;
-                }
-
-                if ($dao->save_account($new_account_name, $description, $organization, $coordinators, $parent, $shares, $default_qos)) {
+                if ($dao->save_account($new_account_name, $description, $organization, [], $parent, $shares, $default_qos, TRUE)) {
                     addSuccess("Account " . htmlspecialchars($new_account_name, ENT_QUOTES, 'UTF-8') . " created successfully.");
                     log_msg("Admin '{$_SESSION['USER']}' created Slurm account '$new_account_name'",
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
-                    $cache->delete("slurmdb/accounts");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/accounts");
                     $created = $dao->get_account($new_account_name);
                     if (!empty($created['accounts']))
                         $contents .= \view\actions\get_account_view($new_account_name, $created['accounts'][0],
-                            $dao->get_account_root_association($new_account_name));
+                            $dao->get_account_root_association($new_account_name),
+                            $dao->get_account_users($new_account_name));
                     else
                         $contents .= \view\actions\get_accounts_list($dao->get_accounts());
                 } else {
                     addError("Something went wrong when creating account " . htmlspecialchars($new_account_name, ENT_QUOTES, 'UTF-8') . ".");
                     $contents .= \view\actions\get_account_form(FALSE, NULL, NULL,
-                        $valid_accounts, $valid_users, $valid_qos);
+                        $valid_accounts, $valid_qos);
                 }
                 break;
             }
@@ -627,7 +701,7 @@ if( isset($_SESSION['USER']) ){
 
                 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                     $contents .= \view\actions\get_account_form(TRUE, $edit_account_arr, $edit_root_assoc,
-                        $dao->get_account_list(), $dao->get_users_list(), $dao->get_qos_list());
+                        $dao->get_account_list(), $dao->get_qos_list());
                     break;
                 }
 
@@ -652,7 +726,6 @@ if( isset($_SESSION['USER']) ){
 
                 $valid_accounts = $dao->get_account_list();
                 $valid_qos      = $dao->get_qos_list();
-                $valid_users    = $dao->get_users_list();
 
                 $validation_failed = FALSE;
                 if ($parent !== NULL && (!in_array($parent, $valid_accounts, TRUE) || $parent === $edit_account_name)) {
@@ -667,29 +740,80 @@ if( isset($_SESSION['USER']) ){
                 }
                 if ($validation_failed) {
                     $contents .= \view\actions\get_account_form(TRUE, $edit_account_arr, $edit_root_assoc,
-                        $valid_accounts, $valid_users, $valid_qos);
+                        $valid_accounts, $valid_qos);
                     break;
                 }
 
-                $coordinators = [];
-                foreach (is_array($_POST['coordinators'] ?? NULL) ? $_POST['coordinators'] : [] as $u) {
-                    if (in_array($u, $valid_users, TRUE)) $coordinators[] = $u;
-                }
-
-                if ($dao->save_account($edit_account_name, $description, $organization, $coordinators, $parent, $shares, $default_qos)) {
+                if ($dao->save_account($edit_account_name, $description, $organization, [], $parent, $shares, $default_qos)) {
                     addSuccess("Account " . htmlspecialchars($edit_account_name, ENT_QUOTES, 'UTF-8') . " updated successfully.");
                     log_msg("Admin '{$_SESSION['USER']}' updated Slurm account '$edit_account_name'",
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
-                    $cache->delete("slurmdb/accounts");
-                    $cache->delete("slurmdb/account/{$edit_account_name}");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/accounts");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/account/{$edit_account_name}");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?account=" . urlencode($edit_account_name) . "&user=");
                     $updated = $dao->get_account($edit_account_name);
-                    $contents .= \view\actions\get_account_view($edit_account_name, $updated['accounts'][0],
-                        $dao->get_account_root_association($edit_account_name));
+                    if (!empty($updated['accounts']))
+                        $contents .= \view\actions\get_account_view($edit_account_name, $updated['accounts'][0],
+                            $dao->get_account_root_association($edit_account_name),
+                            $dao->get_account_users($edit_account_name));
+                    else
+                        $contents .= \view\actions\get_accounts_list($dao->get_accounts());
                 } else {
                     addError("Something went wrong when updating account " . htmlspecialchars($edit_account_name, ENT_QUOTES, 'UTF-8') . ".");
                     $contents .= \view\actions\get_account_form(TRUE, $edit_account_arr, $edit_root_assoc,
-                        $valid_accounts, $valid_users, $valid_qos);
+                        $valid_accounts, $valid_qos);
+                }
+                break;
+            }
+
+            // Delete account
+            if ($do === 'delete') {
+
+                if ( ! \auth\current_user_is_admin()) {
+                    http_response_code(403);
+                    addError("Only administrators are allowed to delete accounts.");
+                    break;
+                }
+                if ( ! \client\utils\jwt\JwtAuthentication::is_supported()) {
+                    http_response_code(503);
+                    addError("Deleting accounts requires JWT authentication. Please enable it in the configuration.");
+                    break;
+                }
+                if ( ! isset($_GET['account_name']) || ! \utils\is_valid_account_name($_GET['account_name'])) {
+                    http_response_code(400);
+                    addError("No valid account name provided.");
+                    break;
+                }
+                $del_account_name = $_GET['account_name'];
+
+                if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                    // GET: show confirmation form
+                    $title    = "Delete account " . htmlspecialchars($del_account_name, ENT_QUOTES, 'UTF-8');
+                    $contents .= \view\actions\get_delete_account_confirm($del_account_name);
+                    break;
+                }
+
+                if (!isset($_POST['csrf_token']) || !\auth\validate_csrf_token($_POST['csrf_token'])) {
+                    http_response_code(403);
+                    addError("Invalid request (CSRF token mismatch).");
+                    log_msg("CSRF token mismatch on action 'delete account' for '{$_SESSION['USER']}' from " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                        LOG_WARNING, LOG_MODE_PHP | LOG_MODE_SYSLOG);
+                    break;
+                }
+
+                if ($dao->delete_account($del_account_name)) {
+                    addSuccess("Account " . htmlspecialchars($del_account_name, ENT_QUOTES, 'UTF-8') . " deleted.");
+                    log_msg("Admin '{$_SESSION['USER']}' deleted Slurm account '$del_account_name'",
+                        LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
+                    $cache = \cache\CacheWrapper::getInstance();
+                    $cache->delete("slurmdb/" . $dao::api_version . "/accounts");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/account/{$del_account_name}");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?account=" . urlencode($del_account_name) . "&user=");
+                    $contents .= \view\actions\get_accounts_list($dao->get_accounts());
+                } else {
+                    addError("Something went wrong when deleting account " . htmlspecialchars($del_account_name, ENT_QUOTES, 'UTF-8') . ".");
+                    $contents .= \view\actions\get_delete_account_confirm($del_account_name);
                 }
                 break;
             }
@@ -722,7 +846,8 @@ if( isset($_SESSION['USER']) ){
                 }
                 $title    = 'Account ' . htmlspecialchars($account_name, ENT_QUOTES, 'UTF-8');
                 $contents .= \view\actions\get_account_view($account_name, $account_data['accounts'][0],
-                    $dao->get_account_root_association($account_name));
+                    $dao->get_account_root_association($account_name),
+                    $dao->get_account_users($account_name));
             }
             break;
 

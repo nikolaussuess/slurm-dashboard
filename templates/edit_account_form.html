@@ -18,38 +18,7 @@
         <input type="text" class="form-control" id="organization" name="organization" value="{{ORGANIZATION}}" maxlength="255">
     </div>
 
-    <div class="mb-3">
-        <label for="parent_account" class="form-label">Parent Account</label>
-        <select class="form-control" id="parent_account" name="parent_account">
-            {{PARENT_ACCOUNT_OPTIONS}}
-        </select>
-        <div class="form-text">Account that this account is a child of in the hierarchy.</div>
-    </div>
-
-    <div class="mb-3">
-        <label for="shares" class="form-label">Fairshare (Shares)</label>
-        <input type="number" class="form-control" id="shares" name="shares" value="{{SHARES}}" min="0" style="max-width: 200px">
-        <div class="form-text">Relative fairshare weight of this account (leave blank to keep current value).</div>
-    </div>
-
-    <div class="mb-3">
-        <label for="default_qos" class="form-label">Default QOS</label>
-        <select class="form-control" id="default_qos" name="default_qos">
-            {{DEFAULT_QOS_OPTIONS}}
-        </select>
-        <div class="form-text">
-            Default QOS assigned to this account's association.
-            If the API rejects this field, set it via <kbd>sacctmgr modify account &hellip; set DefaultQOS=&hellip;</kbd>.
-        </div>
-    </div>
-
-    <div class="mb-4">
-        <label class="form-label">Coordinators</label>
-        <div class="form-text mb-1">Users who may manage this account (e.g. submit jobs, add members).</div>
-        <select name="coordinators[]" id="coordinators" multiple class="form-control multiselect-search" size="6">
-            {{COORDINATORS_OPTIONS}}
-        </select>
-    </div>
+{{ASSOC_FIELDS}}
 
     <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
 

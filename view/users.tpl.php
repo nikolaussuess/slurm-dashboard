@@ -208,7 +208,9 @@ function get_user(string $user_name, array $user_arr, array $shares) : string {
     $contents  = '<a href="?action=users"><button type="button" class="btn btn-secondary">Back to the user table</button></a>';
     if (\auth\current_user_is_admin())
         $contents .= ' <a href="?action=users&do=edit&user_name=' . $user_name_e . '">'
-            . '<button type="button" class="btn btn-primary">Edit user</button></a>';
+            . '<button type="button" class="btn btn-primary">Edit user</button></a>'
+            . ' <a href="?action=users&do=delete&user_name=' . $user_name_e . '">'
+            . '<button type="button" class="btn btn-danger">Delete user</button></a>';
 
     // Check if user was deleted
     $deleted = FALSE;
@@ -222,15 +224,20 @@ function get_user(string $user_name, array $user_arr, array $shares) : string {
     // Associations
     $accounts = '';
     foreach($user_arr['associations'] as $assoc){
-        if(is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account'])
-            $accounts .= '<li><b title="Default account">'
-                         . htmlspecialchars($assoc['account'], ENT_QUOTES, 'UTF-8')
-                         . '</b> (default), cluster ' . htmlspecialchars($assoc['cluster'], ENT_QUOTES, 'UTF-8')
-                         . ' (ID ' . (int)$assoc['id'] . ')</li>';
-        else
-            $accounts .= '<li>' . htmlspecialchars($assoc['account'], ENT_QUOTES, 'UTF-8')
-                          . ', cluster ' . htmlspecialchars($assoc['cluster'], ENT_QUOTES, 'UTF-8')
-                          . ' (ID ' . (int)$assoc['id'] . ')</li>';
+        $assoc_deleted = in_array('DELETED', $assoc['flags'] ?? [], TRUE);
+        $account_e     = htmlspecialchars($assoc['account'], ENT_QUOTES, 'UTF-8');
+        $cluster_e     = htmlspecialchars($assoc['cluster'], ENT_QUOTES, 'UTF-8');
+        $is_default    = is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account'];
+
+        if ($assoc_deleted) {
+            $accounts .= '<li style="color: gray" title="Deleted association">'
+                . $account_e . ', cluster ' . $cluster_e . ' (ID ' . (int)$assoc['id'] . ')</li>';
+        } elseif ($is_default) {
+            $accounts .= '<li><b title="Default account">' . $account_e . '</b> (default), cluster '
+                . $cluster_e . ' (ID ' . (int)$assoc['id'] . ')</li>';
+        } else {
+            $accounts .= '<li>' . $account_e . ', cluster ' . $cluster_e . ' (ID ' . (int)$assoc['id'] . ')</li>';
+        }
     }
 
     // Admin privileges
@@ -385,4 +392,23 @@ EOF;
     $contents .= $templateBuilder->build();
 
     return $contents;
+}
+
+/**
+ * Renders the delete-user confirmation form.
+ * @param string $user_name Name of the user to delete.
+ * @return string Rendered HTML.
+ */
+function get_delete_user_confirm(string $user_name): string {
+    $name_e = htmlspecialchars($user_name, ENT_QUOTES, 'UTF-8');
+    $cancel = '?action=users&user_name=' . $name_e;
+    return '<div class="alert alert-danger" role="alert">'
+        . '<strong>Delete user <code>' . $name_e . '</code>?</strong><br>'
+        . 'This will permanently remove the user and all their associations from slurmdb.'
+        . '</div>'
+        . '<form method="post" action="?action=users&do=delete&user_name=' . $name_e . '">'
+        . '<input type="hidden" name="csrf_token" value="' . \auth\get_csrf_token() . '">'
+        . '<button type="submit" class="btn btn-danger">Yes, really delete</button>'
+        . ' <a href="' . $cancel . '" class="btn btn-secondary">Cancel</a>'
+        . '</form>';
 }

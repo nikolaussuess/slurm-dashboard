@@ -6,14 +6,119 @@ use Exception;
 use TemplateLoader;
 
 /**
- * Renders the user list table.
- * @param array $users User array as returned by Client::get_users()
+ * Renders the filter form and the user list table. The filter is read from the GET parameters
+ * filter_name, filter_account[] and show_deleted and applied server-side.
+ * @param array $users Unfiltered user array as returned by Client::get_users() (with deleted users)
+ * @param array $active_users User array as returned by Client::get_users(FALSE): active users with their
+ *                            active associations only. The account filter only considers these associations.
+ * @param string $nonce CSP nonce for the inline script that applies the deleted-users switch immediately
  * @return string Rendered HTML
  */
-function get_users(array $users) : string {
+function get_users(array $users, array $active_users, string $nonce) : string {
+    // Non-string values (e.g. ?filter_name[]=x) are ignored
+    $filter_name     = is_string($_GET['filter_name'] ?? NULL) ? trim($_GET['filter_name']) : '';
+    $filter_accounts = array_values(array_filter((array)($_GET['filter_account'] ?? []), 'is_string'));
+    $show_deleted    = ($_GET['show_deleted'] ?? '') === '1';
+
+    // With with_deleted, slurmrestd also returns soft-deleted associations without marking them as
+    // deleted. So the account filter and the marking of deleted associations rely on the list without
+    // deleted users and associations: account names per user (for the filter) and association IDs.
+    $active_accounts  = [];
+    $active_assoc_ids = [];
+    foreach ($active_users as $user) {
+        $active_accounts[$user['name']] = array_column($user['associations'] ?? [], 'account');
+        foreach ($user['associations'] ?? [] as $assoc)
+            $active_assoc_ids[(int)$assoc['id']] = TRUE;
+    }
+
+    // Offer every active account, independent of the current filter
+    $all_accounts = array_unique(array_merge(...array_values($active_accounts)));
+    sort($all_accounts);
+
+    $account_options = '';
+    foreach ($all_accounts as $account) {
+        $account_e = htmlspecialchars($account, ENT_QUOTES, 'UTF-8');
+        $account_options .= '<option value="' . $account_e . '"'
+            . (in_array($account, $filter_accounts, TRUE) ? ' selected' : '') . '>' . $account_e . '</option>';
+    }
+    $filter_name_e    = htmlspecialchars($filter_name, ENT_QUOTES, 'UTF-8');
+    $deleted_checked  = $show_deleted ? ' checked' : '';
+    $total_count      = count($users);
+
+    $users = \utils\filter_users($users, $active_accounts, $filter_name, $filter_accounts, $show_deleted);
+    $shown_count = count($users);
+
     $contents = '';
     if (\auth\current_user_is_admin())
         $contents .= '<a href="?action=users&do=add" class="btn btn-success btn-sm mb-2">Add new user</a>';
+
+    $contents .= <<<EOF
+<form method="get" action="" class="mb-3 user-filter-form">
+  <input type="hidden" name="action" value="users">
+  <fieldset class="border rounded p-3">
+    <legend class="w-auto">Filter users:</legend>
+    <div class="row g-3 align-items-end">
+        <div class="col-md-4">
+            <label for="filter_name" class="form-label">User name contains:</label>
+            <input type="text" class="form-control" id="filter_name" name="filter_name" value="$filter_name_e" autocomplete="off">
+        </div>
+        <div class="col-md-5">
+            <label for="filter_account" class="form-label">Account (any of):
+                <button type="button" class="btn p-0 border-0 lh-1 align-baseline" data-bs-toggle="tooltip" data-bs-trigger="click focus" data-bs-placement="top"
+                        title="Only active associations are considered, so deleted users never match an account filter.">
+                    <i title="Click here for more information">&#9432;</i>
+                </button>
+            </label>
+            <select class="form-control multiselect-search" name="filter_account[]" id="filter_account" multiple>
+                $account_options
+            </select>
+        </div>
+        <div class="col-md-3">
+            <div class="form-check form-switch mb-2">
+                <input class="form-check-input" type="checkbox" role="switch" id="show_deleted" name="show_deleted" value="1"$deleted_checked>
+                <label class="form-check-label" for="show_deleted">Show deleted users</label>
+            </div>
+        </div>
+    </div>
+    <div class="d-flex gap-2 mt-3">
+        <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+        <a href="?action=users" class="btn btn-outline-secondary btn-sm">Reset</a>
+    </div>
+  </fieldset>
+</form>
+<script nonce="$nonce">
+(function () {
+    const showDeleted   = document.getElementById("show_deleted");
+    const accountSelect = document.getElementById("filter_account");
+    const switchWrapper = showDeleted.closest(".form-check");
+
+    // Deleted users never match an account filter, so the switch has no effect while an account is selected.
+    // The title is set on the wrapper, because disabled inputs do not show tooltips.
+    function updateShowDeleted() {
+        const hasAccount = accountSelect.selectedOptions.length > 0;
+        showDeleted.disabled = hasAccount;
+        switchWrapper.title = hasAccount
+            ? "Has no effect while an account is selected (deleted users never match an account filter)."
+            : "";
+    }
+    updateShowDeleted();
+    accountSelect.addEventListener("change", updateShowDeleted);
+
+    // Apply the switch immediately instead of waiting for the filter button
+    showDeleted.addEventListener("change", function () {
+        this.form.submit();
+    });
+
+    // A disabled input is not submitted. Keep the switch's state, so that it applies again
+    // as soon as no account is selected anymore.
+    showDeleted.form.addEventListener("formdata", function (e) {
+        if (showDeleted.disabled && showDeleted.checked)
+            e.formData.set("show_deleted", "1");
+    });
+})();
+</script>
+<div>Showing <span class="fw-bold">$shown_count of $total_count users</span>.</div>
+EOF;
 
     $contents .= <<<EOF
 <div class="table-responsive tableFixHead">
@@ -57,7 +162,14 @@ EOF;
         $contents .=    "<td><ul>";
         foreach($user_arr['associations'] ?? [] as $assoc){
             $account_e = htmlspecialchars($assoc['account'], ENT_QUOTES, 'UTF-8');
-            if(is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account'])
+            // The list contains soft-deleted associations without a marker (see above), so an association
+            // is deleted if it is missing in the active list. All associations of a deleted user are deleted.
+            if(!isset($active_assoc_ids[(int)$assoc['id']]))
+                $contents .= '<li class="text-secondary" title="Deleted association"><span class="text-danger">X</span> ' . $account_e . '</li>';
+            // The default account is stored per cluster, but only the one of slurmrestd's local cluster
+            // (= CLUSTER_NAME) is returned. So only mark it on that cluster (same as in get_user()).
+            elseif(is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account']
+                   && ($assoc['cluster'] ?? '') === config('CLUSTER_NAME'))
                 $contents .= '<li><b title="Default account">' . $account_e . '</b> (default)</li>';
             else
                 $contents .= '<li>' . $account_e . '</li>';

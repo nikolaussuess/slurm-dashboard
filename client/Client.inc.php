@@ -240,12 +240,14 @@ interface Client{
     function get_user(string $user_name, bool $with_deleted = FALSE) : array;
 
     /**
-     * Get a list of all slurm users from slurmdb.
+     * Get a list of all slurm users from slurmdb, including their associations.
+     * @param bool $with_deleted Whether deleted users are included. Note: with TRUE, the associations
+     *                           also contain soft-deleted ones, without any flag marking them as deleted.
      * @return array of slurm users.
      * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      * @unstable
      */
-    function get_users() : array;
+    function get_users(bool $with_deleted = TRUE) : array;
 
     /**
      * Get information about a compute-node.

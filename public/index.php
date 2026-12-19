@@ -349,6 +349,7 @@ if( isset($_SESSION['USER']) ){
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
                     $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs&with_deleted");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/users");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$new_username}?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$new_username}?with_assocs&with_deleted");
@@ -360,7 +361,7 @@ if( isset($_SESSION['USER']) ){
                     if (!empty($created['users']))
                         $contents .= \view\actions\get_user($new_username, $created['users'][0], $dao->get_fairshare($new_username));
                     else
-                        $contents .= \view\actions\get_users($dao->get_users());
+                        $contents .= \view\actions\get_users($dao->get_users(), $dao->get_users(FALSE), $csp_nonce);
                 } else {
                     addError("Something went wrong when creating user " . htmlspecialchars($new_username, ENT_QUOTES, 'UTF-8') . ".");
                     // Re-show the form so the admin can correct or retry without losing context.
@@ -409,10 +410,11 @@ if( isset($_SESSION['USER']) ){
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
                     $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs&with_deleted");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/users");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$del_username}?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$del_username}?with_assocs&with_deleted");
-                    $contents .= \view\actions\get_users($dao->get_users());
+                    $contents .= \view\actions\get_users($dao->get_users(), $dao->get_users(FALSE), $csp_nonce);
                 } else {
                     addError("Something went wrong when deleting user " . htmlspecialchars($del_username, ENT_QUOTES, 'UTF-8') . ".");
                     $contents .= \view\actions\get_delete_user_confirm($del_username);
@@ -531,6 +533,7 @@ if( isset($_SESSION['USER']) ){
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
                     $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs&with_deleted");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/users?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/users");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$edit_username}?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$edit_username}?with_assocs&with_deleted");
@@ -556,8 +559,7 @@ if( isset($_SESSION['USER']) ){
                     $contents .= "Only admins are allowed to list all users.";
                     break;
                 }
-                $users = $dao->get_users();
-                $contents .= \view\actions\get_users($users);
+                $contents .= \view\actions\get_users($dao->get_users(), $dao->get_users(FALSE), $csp_nonce);
             }
             else {
                 $user_name = $_GET['user_name'];

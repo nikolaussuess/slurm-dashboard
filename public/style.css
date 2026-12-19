@@ -663,6 +663,11 @@ footer {
     height: auto; /* override Bootstrap's fixed height */
 }
 
+/* Text inputs next to a multiselect widget get the same height as its control */
+.user-filter-form .form-control {
+    min-height: 44px;
+}
+
 .ms-chips {
     display: flex;
     flex-wrap: wrap;

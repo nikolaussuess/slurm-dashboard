@@ -664,16 +664,20 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
-    function get_users() : array {
+    function get_users(bool $with_deleted = TRUE) : array {
+        $parameters = '?with_assocs';
+        if($with_deleted)
+            $parameters .= '&with_deleted';
+
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurmdb/v0.0.40/users?with_assocs&with_deleted
-        $json = RequestFactory::newRequest()->request_json("users?with_assocs&with_deleted", 'slurmdb', static::api_version);
-        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/users?with_assocs&with_deleted: ");
+        $json = RequestFactory::newRequest()->request_json("users{$parameters}", 'slurmdb', static::api_version);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/users{$parameters}: ");
         if ( ! array_key_exists('users', $json) || empty($json['users']) ) {
             $this->_throw_RequestFailedException_on_error(
                 $json,
                 "Could not retrieve user list.",
                 TRUE,
-                "Response of GET /slurmdb/users?with_assocs&with_deleted does not contain a 'users' key."
+                "Response of GET /slurmdb/users{$parameters} does not contain a 'users' key."
             );
         }
         return $json['users'];

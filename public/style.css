@@ -526,6 +526,13 @@ footer {
     font-variant-numeric: tabular-nums;
 }
 
+/* Second figure next to the main value, e.g. the available share */
+.stat-value-secondary {
+    font-size: 1rem;
+    font-weight: 400;
+    color: var(--bs-secondary-color);
+}
+
 .summary-label {
     white-space: nowrap;
 }

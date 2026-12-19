@@ -264,18 +264,27 @@ function _render_stat_tiles(array $totals, int $node_count, int $unusable_node_c
     $tiles = [['Nodes', number_format($node_count, 0, '.', ','), $unusable_node_count . ' with unusable resources']];
 
     $resources = [
-        ['CPUs', $totals['cpus_alloc'], $totals['cpus'], 1, ''],
-        ['Memory', $totals['mem_alloc'], $totals['mem_total'], 1024, ' GiB'],
-        ['GPUs', $totals['gpus_used'], $totals['gpus_total'], 1, ''],
+        ['CPUs', $totals['cpus_alloc'], $totals['cpus'], $totals['cpus_unusable'], 1, ''],
+        ['Memory', $totals['mem_alloc'], $totals['mem_total'], $totals['mem_unusable'], 1024, ' GiB'],
+        ['GPUs', $totals['gpus_used'], $totals['gpus_total'], $totals['gpus_unusable'], 1, ''],
     ];
-    foreach ($resources as [$label, $used, $total, $divisor, $unit]) {
+    foreach ($resources as [$label, $used, $total, $unusable, $divisor, $unit]) {
         if ($total <= 0)
             continue;
 
+        // Amounts that round down to zero (e.g. a few MiB of memory) are shown as "< 1".
+        $unusable_text = number_format($unusable / $divisor, 0, '.', ',');
+        if ($unusable_text === '0')
+            $unusable_text = '&lt; 1';
+
+        // Available means neither allocated nor unusable, so it can be smaller than the free share.
         $tiles[] = [
             $label,
-            number_format(min(100.0, $used / $total * 100), 0) . '%',
-            number_format($used / $divisor, 0, '.', ',') . ' / ' . number_format($total / $divisor, 0, '.', ',') . $unit . ' in use',
+            number_format(min(100.0, $used / $total * 100), 0) . ' %'
+                . ' <span class="stat-value-secondary">/ '
+                . number_format(max(0.0, ($total - $used - $unusable) / $total * 100), 0) . ' % available</span>',
+            number_format($used / $divisor, 0, '.', ',') . ' / ' . number_format($total / $divisor, 0, '.', ',') . $unit . ' in use'
+                . ($unusable > 0 ? ', ' . $unusable_text . $unit . ' not available' : ''),
         ];
     }
 

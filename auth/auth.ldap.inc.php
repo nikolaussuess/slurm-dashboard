@@ -33,6 +33,26 @@ namespace auth {
         }
 
         /**
+         * Starts TLS on an unencrypted LDAP connection. Fails closed: without TLS, the admin bind password
+         * and the user's password would be sent in cleartext.
+         * @param \LDAP\Connection $ldap_conn Connection as returned by ldap_connect()
+         * @throws AuthenticationError If StartTLS fails
+         */
+        private static function start_tls(\LDAP\Connection $ldap_conn): void {
+            // An ldaps:// connection is already encrypted, StartTLS would fail on it
+            if (str_starts_with(strtolower(config('LDAP_URI')), 'ldaps://'))
+                return;
+
+            // @ prevents the global error handler from turning the warning into a generic ErrorException
+            if (!@ldap_start_tls($ldap_conn)) {
+                throw new AuthenticationError(
+                    "LDAP ERROR: Could not establish an encrypted connection to the LDAP server.",
+                    'ldap_start_tls() failed: ' . ldap_error($ldap_conn)
+                );
+            }
+        }
+
+        /**
          * @param string $username Username to be checked
          * @param string $password Password
          * @throws AuthenticationError in case of an (internal) LDAP error
@@ -55,7 +75,7 @@ namespace auth {
 
             ldap_set_option($ldapConn, LDAP_OPT_PROTOCOL_VERSION, 3);
             ldap_set_option($ldapConn, LDAP_OPT_REFERRALS, 0);
-            ldap_start_tls($ldapConn); // Start TLS
+            self::start_tls($ldapConn);
 
 
             $ldap_dn = 'cn=' . config('LDAP_ADMIN_USER') . ',' . config('LDAP_BASE');
@@ -115,7 +135,7 @@ namespace auth {
 
             ldap_set_option($this->ldapConn, LDAP_OPT_PROTOCOL_VERSION, 3);
             ldap_set_option($this->ldapConn, LDAP_OPT_REFERRALS, 0);
-            ldap_start_tls($this->ldapConn); // Start TLS
+            self::start_tls($this->ldapConn);
 
 
             $ldap_dn = 'cn=' . config('LDAP_ADMIN_USER') . ',' . config('LDAP_BASE');

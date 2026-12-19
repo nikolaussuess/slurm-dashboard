@@ -13,7 +13,7 @@ use TemplateLoader;
 function get_users(array $users) : string {
     $contents = '';
     if (\auth\current_user_is_admin())
-        $contents .= '<a href="?action=users&do=add"><button type="button" class="btn btn-success mb-3">Add new user</button></a>';
+        $contents .= '<a href="?action=users&do=add" class="btn btn-success btn-sm mb-2">Add new user</a>';
 
     $contents .= <<<EOF
 <div class="table-responsive tableFixHead">

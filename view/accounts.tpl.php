@@ -12,7 +12,7 @@ use TemplateLoader;
 function get_accounts_list(array $accounts): string {
     $contents = '';
     if (\auth\current_user_is_admin())
-        $contents .= '<a href="?action=accounts&do=add"><button type="button" class="btn btn-success mb-3">Add new account</button></a>';
+        $contents .= '<a href="?action=accounts&do=add" class="btn btn-success btn-sm mb-2">Add new account</a>';
 
     $contents .= <<<EOF
 <div class="table-responsive tableFixHead">
@@ -70,12 +70,10 @@ EOF;
 function get_account_view(string $account_name, array $account_arr, ?array $root_assoc, array $account_users = []): string {
     $name_e = htmlspecialchars($account_name, ENT_QUOTES, 'UTF-8');
 
-    $contents  = '<a href="?action=accounts"><button type="button" class="btn btn-secondary">Back to accounts</button></a>';
+    $contents  = '<a href="?action=accounts" class="btn btn-outline-secondary btn-sm mb-2">Back to accounts</a>';
     if (\auth\current_user_is_admin())
-        $contents .= ' <a href="?action=accounts&do=edit&account_name=' . $name_e . '">'
-            . '<button type="button" class="btn btn-primary">Edit account</button></a>'
-            . ' <a href="?action=accounts&do=delete&account_name=' . $name_e . '">'
-            . '<button type="button" class="btn btn-danger">Delete account</button></a>';
+        $contents .= ' <a href="?action=accounts&do=edit&account_name=' . $name_e . '" class="btn btn-primary btn-sm mb-2">Edit account</a>'
+            . ' <a href="?action=accounts&do=delete&account_name=' . $name_e . '" class="btn btn-danger btn-sm mb-2">Delete account</a>';
 
     $deleted = in_array('DELETED', $account_arr['flags'] ?? [], TRUE);
     $status  = $deleted

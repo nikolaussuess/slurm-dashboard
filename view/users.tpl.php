@@ -206,20 +206,27 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): st
 function get_user(string $user_name, array $user_arr, array $shares) : string {
     $user_name_e = htmlspecialchars($user_name, ENT_QUOTES, 'UTF-8');
 
+    // Check if user was deleted
+    $deleted = FALSE;
+    if( isset($user_arr['flags']) && is_array($user_arr['flags']))
+        $deleted = in_array("DELETED", $user_arr['flags']);
+
     // Only privileged users may list all users, so disable the link for everyone else
     if (\auth\current_user_is_privileged()) {
         $contents = '<a href="?action=users" class="btn btn-outline-secondary btn-sm mb-2">Back to the user table</a>';
     } else {
         $contents = '<a class="btn btn-outline-secondary btn-sm mb-2 disabled" role="button" aria-disabled="true">Back to the user table</a>';
     }
-    if (\auth\current_user_is_admin())
-        $contents .= ' <a href="?action=users&do=edit&user_name=' . $user_name_e . '" class="btn btn-primary btn-sm mb-2">Edit user</a>'
-            . ' <a href="?action=users&do=delete&user_name=' . $user_name_e . '" class="btn btn-danger btn-sm mb-2">Delete user</a>';
+    if (\auth\current_user_is_admin()) {
+        // A deleted user cannot be edited (rejected server-side, see action 'users', do=edit)
+        if ($deleted)
+            $contents .= ' <a class="btn btn-primary btn-sm mb-2 disabled" role="button" aria-disabled="true" title="User is deleted">Edit user</a>';
+        else
+            $contents .= ' <a href="?action=users&do=edit&user_name=' . $user_name_e . '" class="btn btn-primary btn-sm mb-2">Edit user</a>';
+        // Delete stays enabled for deleted users: delete_user() cleans up remaining active associations
+        $contents .= ' <a href="?action=users&do=delete&user_name=' . $user_name_e . '" class="btn btn-danger btn-sm mb-2">Delete user</a>';
+    }
 
-    // Check if user was deleted
-    $deleted = FALSE;
-    if( isset($user_arr['flags']) && is_array($user_arr['flags']))
-        $deleted = in_array("DELETED", $user_arr['flags']);
     if($deleted)
         $status = '<span class="text-danger">X</span> deleted';
     else

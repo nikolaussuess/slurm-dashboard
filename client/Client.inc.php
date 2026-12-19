@@ -291,8 +291,9 @@ interface Client{
     function get_fairshare(?string $user_name) : array;
 
     /**
-     * Creates or updates a Slurm user in slurmdb.
+     * Updates an existing (not deleted) Slurm user in slurmdb. Use create_user() for new or deleted users.
      * Posts all selected associations (Slurm upserts), removes dropped ones, and sets user-level properties.
+     * Associations and the default account are only changed on the configured cluster (CLUSTER_NAME).
      * @param string $username Slurm username.
      * @param string $default_account Default account for the user.
      * @param array $new_associations Associations to set, each with keys:
@@ -305,6 +306,9 @@ interface Client{
 
     /**
      * Create a new Slurm user with associations via POST /users_association/.
+     * Also re-adds a soft-deleted user (one that had jobs before being deleted) and repairs a
+     * "corrupt" user (user deleted, but associations still active) before re-adding it.
+     * See the comments in AbstractClient::create_user() for details.
      * @param string $username Slurm username.
      * @param string $default_account Default account for the user.
      * @param array $new_associations Associations to set, each with key 'account'.

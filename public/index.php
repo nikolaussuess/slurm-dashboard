@@ -340,7 +340,10 @@ if( isset($_SESSION['USER']) ){
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$new_username}?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$new_username}?with_assocs&with_deleted");
                     // Show the new user's profile rather than the full list.
-                    $created = $dao->get_user($new_username, TRUE);
+                    // Without with_deleted: GET /user/{name}?with_assocs&with_deleted also returns the
+                    // user's SOFT-DELETED associations (e.g. accounts the user had before being deleted),
+                    // and in data_parser v0.0.43 they carry no flag that marks them as deleted.
+                    $created = $dao->get_user($new_username);
                     if (!empty($created['users']))
                         $contents .= \view\actions\get_user($new_username, $created['users'][0], $dao->get_fairshare($new_username));
                     else
@@ -438,9 +441,17 @@ if( isset($_SESSION['USER']) ){
                     http_response_code(409);
                     addError("User " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8') . " is deleted. "
                         . "Editing a deleted user via the dashboard corrupts the slurmdb entry. "
-                        . "Please reactivate the user via <kbd>sacctmgr</kbd> first.");
+                        . "Please re-add the user via the <a href=\"?action=users&amp;do=add\">\"Add user\" form</a> first.");
                     break;
                 }
+
+                // with_deleted was only needed to detect the DELETED flag above. For the form and for
+                // $old_accounts we need the ACTIVE associations only: with with_deleted, soft-deleted
+                // associations are returned too (without any deleted marker in v0.0.43), so they would
+                // show up as assigned accounts and save_user() would try to delete them again.
+                $edit_user_active = $dao->get_user($edit_username);
+                if (!empty($edit_user_active['users']))
+                    $edit_user_arr = $edit_user_active['users'][0];
 
                 $title = "Edit user " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8');
 
@@ -511,7 +522,8 @@ if( isset($_SESSION['USER']) ){
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$edit_username}?with_assocs");
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$edit_username}?with_assocs&with_deleted");
                     // Re-fetch updated user data to show the refreshed profile.
-                    $updated = $dao->get_user($edit_username, TRUE);
+                    // Without with_deleted, so that soft-deleted associations are not shown as active.
+                    $updated = $dao->get_user($edit_username);
                     $contents .= \view\actions\get_user($edit_username, $updated['users'][0], $dao->get_fairshare($edit_username));
                 } else {
                     addError("Something went wrong when updating user " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8') . ".");
@@ -555,6 +567,16 @@ if( isset($_SESSION['USER']) ){
                 }
 
                 $user_slurm = $user_slurm['users'][0];
+
+                // with_deleted is needed so that deleted users can still be viewed (404 otherwise).
+                // For an ACTIVE user, reload without with_deleted: otherwise soft-deleted associations
+                // (e.g. accounts from before a delete/re-add) are listed as if they were active.
+                if (!in_array('DELETED', $user_slurm['flags'] ?? [], TRUE)) {
+                    $user_slurm_active = $dao->get_user($user_name);
+                    if (!empty($user_slurm_active['users']))
+                        $user_slurm = $user_slurm_active['users'][0];
+                }
+
                 try {
                     $shares = $dao->get_fairshare($user_name);
                 } catch (\exceptions\RequestFailedException $e) {

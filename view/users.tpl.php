@@ -227,7 +227,11 @@ function get_user(string $user_name, array $user_arr, array $shares) : string {
         $assoc_deleted = in_array('DELETED', $assoc['flags'] ?? [], TRUE);
         $account_e     = htmlspecialchars($assoc['account'], ENT_QUOTES, 'UTF-8');
         $cluster_e     = htmlspecialchars($assoc['cluster'], ENT_QUOTES, 'UTF-8');
-        $is_default    = is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account'];
+        // The default account is stored per cluster, but GET /user/{name} returns only ONE default:
+        // the one of slurmrestd's local cluster (= CLUSTER_NAME). Only mark it on that cluster,
+        // otherwise an association with the same account name on another cluster is marked as well.
+        $is_default    = is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account']
+                         && ($assoc['cluster'] ?? '') === config('CLUSTER_NAME');
 
         if ($assoc_deleted) {
             $accounts .= '<li style="color: gray" title="Deleted association">'

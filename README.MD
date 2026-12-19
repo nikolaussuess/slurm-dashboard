@@ -40,8 +40,8 @@ However, any slurm version `>= 23.11.x` should work. If you encounter any issues
 
 ### Planned features
 - Wiki feature to add useful information about features, nodes and so on (see branch [feature-wiki](https://github.com/nikolaussuess/slurm-dashboard/tree/feature-wiki)).
+- Allow admins to add users via the web interface (see branch [feature-add-edit-user](https://github.com/nikolaussuess/slurm-dashboard/tree/feature-add-edit-user)).
 #### Currently not under active development
-- Allow admins to add users via the web interface.
 - Allow admins to add advanced reservations and maintenances via the web interface.
 - Allow users to submit jobs via a web interface.
 

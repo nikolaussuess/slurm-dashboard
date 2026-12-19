@@ -48,7 +48,7 @@ EOF;
         $name_e = htmlspecialchars($user_arr['name'], ENT_QUOTES, 'UTF-8');
         if( $deleted ){
             $contents .= '<tr class="deleted-user" title="User was already deleted.">';
-            $contents .=    '<td><a href="?action=users&user_name=' . $name_e . '">' . $name_e . '</a> (deleted)</td>';
+            $contents .=    '<td><a href="?action=users&user_name=' . $name_e . '">' . $name_e . '</a> <span class="badge badge-deleted">DELETED</span></td>';
         }
         else {
             $contents .= "<tr>";
@@ -205,21 +205,25 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): st
  */
 function get_user(string $user_name, array $user_arr, array $shares) : string {
     $user_name_e = htmlspecialchars($user_name, ENT_QUOTES, 'UTF-8');
-    $contents  = '<a href="?action=users"><button type="button" class="btn btn-secondary">Back to the user table</button></a>';
+
+    // Only privileged users may list all users, so disable the link for everyone else
+    if (\auth\current_user_is_privileged()) {
+        $contents = '<a href="?action=users" class="btn btn-outline-secondary btn-sm mb-2">Back to the user table</a>';
+    } else {
+        $contents = '<a class="btn btn-outline-secondary btn-sm mb-2 disabled" role="button" aria-disabled="true">Back to the user table</a>';
+    }
     if (\auth\current_user_is_admin())
-        $contents .= ' <a href="?action=users&do=edit&user_name=' . $user_name_e . '">'
-            . '<button type="button" class="btn btn-primary">Edit user</button></a>'
-            . ' <a href="?action=users&do=delete&user_name=' . $user_name_e . '">'
-            . '<button type="button" class="btn btn-danger">Delete user</button></a>';
+        $contents .= ' <a href="?action=users&do=edit&user_name=' . $user_name_e . '" class="btn btn-primary btn-sm mb-2">Edit user</a>'
+            . ' <a href="?action=users&do=delete&user_name=' . $user_name_e . '" class="btn btn-danger btn-sm mb-2">Delete user</a>';
 
     // Check if user was deleted
     $deleted = FALSE;
     if( isset($user_arr['flags']) && is_array($user_arr['flags']))
         $deleted = in_array("DELETED", $user_arr['flags']);
     if($deleted)
-        $status = '<span style="color: red">X</span> deleted';
+        $status = '<span class="text-danger">X</span> deleted';
     else
-        $status = '<span style="color: darkgreen">&#9989;</span> active';
+        $status = '<span class="text-success">&#9989;</span> active';
 
     // Associations
     $accounts = '';
@@ -372,7 +376,7 @@ EOF;
     if(count($shares) == 0){
         $fairshare_table .= <<<EOF
 <tr>
-    <td colspan="2" style="text-align: center"><i>Currently no data available.</i></td>
+    <td colspan="2" class="text-center"><i>Currently no data available.</i></td>
 </tr>
 EOF;
 

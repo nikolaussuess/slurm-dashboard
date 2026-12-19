@@ -31,6 +31,8 @@ interface Client{
      *       'job_name'   : string
      *       'partition'  : string
      *       'job_state'  : array of strings
+     *       'state_reason' : ?string
+     *       'state_description' : ?string
      *       'user_name'  : string
      *       'user_id'    : int or numeric string
      *       'nodes'      : string
@@ -146,6 +148,8 @@ interface Client{
      * 'job_id'     => $json_job['job_id'],    // Int
      * 'job_name'   => $json_job['name'],      // String
      * 'job_state'  => $json_job['job_state'], // Array of strings
+     * 'state_reason' => $json_job['state_reason'] ?? NULL,
+     * 'state_description' => $json_job['state_description'] ?? NULL,
      * 'user_name'  => $json_job['user_name'],
      * 'user_id'    => $json_job['user_id'],
      * 'group_name' => $json_job['group_name'],
@@ -159,6 +163,7 @@ interface Client{
      * 'exit_code'  => $this->_read_exit_code($json_job),
      * 'scheduled_nodes' => $json_job['scheduled_nodes'] ?? NULL,
      * 'required_nodes' => $json_job['required_nodes'] ?? NULL,
+     * 'excluded_nodes' => $json_job['excluded_nodes'] ?? NULL,
      * 'nodes'      => $this->get_nodes($json_job),
      * 'qos'        => $json_job['qos'],
      * 'container'  => $json_job['container'],
@@ -177,7 +182,11 @@ interface Client{
      * 'memory_per_cpu' => $json_job['memory_per_cpu']['set'] ? $json_job['memory_per_cpu']['number'] : NULL,
      * 'memory_per_node' => $json_job['memory_per_node']['set'] ? $json_job['memory_per_node']['number'] : NULL,
      * 'requeue'    => $json_job['requeue'],
+     * 'restart_cnt'=> $json_job['restart_cnt'] ?? NULL,
+     * 'standard_output' => $json_job['standard_output'] ?? NULL,
+     * 'standard_error' => $json_job['standard_error'] ?? NULL,
      * 'submit_time'=> $this->_get_date_from_unix_if_defined($json_job, 'submit_time'),
+     * 'time_start' => $this->_get_date_from_unix_if_defined($json_job, 'start_time'),
      * 'time_limit' => $this->_get_timelimit_if_defined($json_job, 'time_limit')
      * );
      * </pre>
@@ -265,7 +274,7 @@ interface Client{
      * 'tres_used' => $json["nodes"][0]["tres_used"],
      * 'boot_time' => $this->_get_date_from_unix_if_defined($json["nodes"][0], "boot_time"),
      * 'last_busy' => $this->_get_date_from_unix_if_defined($json["nodes"][0], "last_busy"),
-     * 'partitions' => $json["nodes"][0]["partitions"] ?? array(),
+     * 'partitions' => (list of partition names, taken from GET /nodes, see [ISSUE 33]; array('?') if unavailable),
      * 'reservation' => $json["nodes"][0]["reservation"] ??'',
      * 'slurm_version' => $json["nodes"][0]["version"] ?? '',
      *  );

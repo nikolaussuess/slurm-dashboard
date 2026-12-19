@@ -211,6 +211,20 @@ $config = [
     )
         ? cfg_env('FEATURE_RESOURCES_PER_USER', 'disabled')
         : 'disabled',
+
+    // ------------------------------------------------------------------
+    // CLUSTER USAGE
+    // ------------------------------------------------------------------
+
+    /**
+     * Minimum free resources a node needs for a new job. Below any of these values, the node's remaining
+     * free resources are shown as unusable on the cluster usage page.
+     * Minimums above a node's total size are capped at that size. Set a value to 0 to disable that check.
+     * The GPU check is disabled by default, because CPU-only jobs can still start on nodes without free GPUs.
+     */
+    'unusable_min_free_cpus' => (int)cfg_env('UNUSABLE_MIN_FREE_CPUS', '2'),
+    'unusable_min_free_mem_gib' => (int)cfg_env('UNUSABLE_MIN_FREE_MEM_GIB', '8'),
+    'unusable_min_free_gpus' => (int)cfg_env('UNUSABLE_MIN_FREE_GPUS', '0'),
 ];
 
 function config($key = null) {
@@ -227,6 +241,15 @@ const LOG_MODE_SYSLOG = 2;
 
 function dashboard_is_unconfigured() : bool {
     return config('CLUSTER_NAME') == TO_BE_REPLACED || config('SLURM_LOGIN_NODE') == TO_BE_REPLACED;
+}
+
+/**
+ * Determines the name shown in the navbar.
+ *
+ * @return string "Cluster <name>", or "Slurm Dashboard" if no cluster name is configured
+ */
+function dashboard_brand_name() : string {
+    return config('CLUSTER_NAME') == TO_BE_REPLACED ? 'Slurm Dashboard' : 'Cluster ' . config('CLUSTER_NAME');
 }
 
 openlog('slurm-dashboard: ', LOG_PID, LOG_USER);
@@ -299,9 +322,12 @@ function internalServerError(Throwable $exception) : void {
 
 set_exception_handler('internalServerError');
 set_error_handler(function($errno, $errstr, $errfile, $errline) {
-    // error_reporting() === 0 means the error was suppressed via @, respect that
-    if (error_reporting() === 0) {
-        return false;
+    // Respect errors that were suppressed via @.
+    // Since PHP 8.0, error_reporting() does not return 0 in this case. Instead, @ restricts it to the
+    // error types below, which it cannot suppress. So no other type must be enabled here.
+    $unsuppressible_errors = E_ERROR | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR | E_PARSE;
+    if ((error_reporting() & ~$unsuppressible_errors) === 0) {
+        return FALSE;
     }
     throw new ErrorException($errstr, 0, $errno, $errfile, $errline);
 });

@@ -3,6 +3,27 @@ namespace view\actions;
 
 use TemplateLoader;
 
+// Number of nodes shown in the unusable-nodes list before the rest collapses behind "Show more".
+const UNUSABLE_NODES_VISIBLE = 5;
+
+// Node states that rule out new jobs regardless of free resources, mapped to the displayed reason.
+// If a node has several of these states, the first entry wins.
+const UNUSABLE_NODE_STATES = [
+    'DOWN'             => 'Node DOWN',
+    'FAIL'             => 'Node FAIL',
+    'NOT_RESPONDING'   => 'Node NOT_RESPONDING',
+    'DRAIN'            => 'DRAIN',
+    'DRAINED'          => 'DRAIN',
+    'DRAINING'         => 'DRAIN',
+    'MAINT'            => 'MAINT',
+    'MAINTENANCE'      => 'MAINT', // Spelling used by slurmrestd, scontrol prints MAINT
+    'REBOOT_REQUESTED' => 'REBOOT_REQUESTED',
+    'FUTURE'           => 'FUTURE',
+    'PLANNED'          => 'PLANNED',
+    // Debatable: a RESERVED node is still usable for jobs inside the reservation.
+    'RESERVED'         => 'RESERVED',
+];
+
 /**
  * Renders the full cluster-usage section including all nodes.
  * Fetches running-job summaries once and distributes them per node.
@@ -39,6 +60,7 @@ function get_all_nodes_usage(\client\Client $dao, string $nonce = '', bool $show
     ];
     $cluster_user_breakdown = [];
     $node_infos = [];
+    $unusable_nodes = [];
 
     foreach ($dao->getNodeList() as $node) {
         $node_data    = $dao->get_node_info($node);
@@ -48,15 +70,8 @@ function get_all_nodes_usage(\client\Client $dao, string $nonce = '', bool $show
         $cpu_alloc = (int)$node_data['alloc_cpus'];
         $mem_total = (int)$node_data['mem_total'];
         $mem_alloc = (int)$node_data['mem_alloc'];
-        $gres      = $node_data['gres'];
-        $gres_used = $node_data['gres_used'];
-        if ($gres !== '') {
-            $gpu_total = (int)preg_replace('/.*:(\d+)(?:\(.*\))?$/', '$1', $gres);
-            $gpu_used  = (int)preg_replace('/.*:(\d+)(?:\(.*\))?$/', '$1', $gres_used);
-        } else {
-            $gpu_total = 0;
-            $gpu_used  = 0;
-        }
+        $gpu_total = \utils\count_gpus($node_data['gres']);
+        $gpu_used  = \utils\count_gpus($node_data['gres_used']);
 
         $cluster_totals['cpus']      += $cpu_total;
         $cluster_totals['mem_total'] += $mem_total;
@@ -82,14 +97,29 @@ function get_all_nodes_usage(\client\Client $dao, string $nonce = '', bool $show
         $cluster_totals['mem_alloc']  += $mem_alloc_eff;
         $cluster_totals['gpus_used']  += $gpu_used_eff;
 
-        // A node is blocked when CPUs or memory are fully allocated - no new job can start there.
-        if (
-            ($cpu_total > 0 && $cpu_alloc_eff >= $cpu_total) ||
-            ($mem_total > 0 && $mem_alloc_eff >= $mem_total)
-        ) {
-            $cluster_totals['cpus_unusable'] += max(0, $cpu_total - $cpu_alloc_eff);
-            $cluster_totals['mem_unusable']  += max(0, $mem_total - $mem_alloc_eff);
-            $cluster_totals['gpus_unusable'] += max(0, $gpu_total - $gpu_used_eff);
+        // A node is blocked when its state rules out new jobs or its free resources are below the minimums.
+        $cpus_unusable = max(0, $cpu_total - $cpu_alloc_eff);
+        $mem_unusable  = max(0, $mem_total - $mem_alloc_eff);
+        $gpus_unusable = max(0, $gpu_total - $gpu_used_eff);
+        $unusable_reasons = _get_unusable_reasons(
+            $node_data['state'] ?? [],
+            $cpu_total, $cpus_unusable,
+            $mem_total, $mem_unusable,
+            $gpu_total, $gpus_unusable
+        );
+
+        if (!empty($unusable_reasons)) {
+            $cluster_totals['cpus_unusable'] += $cpus_unusable;
+            $cluster_totals['mem_unusable']  += $mem_unusable;
+            $cluster_totals['gpus_unusable'] += $gpus_unusable;
+
+            // Nodes that are completely allocated have nothing unusable left to report.
+            if ($cpus_unusable > 0 || $mem_unusable > 0 || $gpus_unusable > 0) {
+                $unusable_nodes[] = [
+                    'name' => $node, 'reasons' => $unusable_reasons,
+                    'cpus' => $cpus_unusable, 'mem' => $mem_unusable, 'gpus' => $gpus_unusable,
+                ];
+            }
         }
 
         // p_low cluster totals (always when jobs data is available, for the overview bar)
@@ -117,13 +147,15 @@ function get_all_nodes_usage(\client\Client $dao, string $nonce = '', bool $show
     }
     ksort($cluster_user_breakdown);
 
-    $contents = _render_cluster_summary(
+    $contents = _render_stat_tiles($cluster_totals, count($node_infos), count($unusable_nodes));
+    $contents .= _render_cluster_summary(
         $cluster_totals,
         $cluster_user_breakdown,
         $can_show_users && $show_users_requested,
         $nonce,
         $can_show_users,
-        $show_plow_overview
+        $show_plow_overview,
+        $unusable_nodes
     );
 
     // Node-level toggle — must navigate to the exact same URLs as the cluster summary checkbox
@@ -139,6 +171,49 @@ function get_all_nodes_usage(\client\Client $dao, string $nonce = '', bool $show
         $contents .= get_usage($node_data, $user_bkd, $node_toggle);
 
     return $contents;
+}
+
+/**
+ * Determines why a node counts as unusable.
+ * A node in one of the UNUSABLE_NODE_STATES is unusable regardless of its free resources. Otherwise a node is
+ * unusable when it falls below a configured minimum. Minimums are capped at the node's total size, so that a
+ * small idle node is not flagged permanently. This also skips the checks for resources the node does not have.
+ *
+ * @param array $state Slurm state flags of the node
+ * @param int $cpus_total Number of CPUs on the node
+ * @param int $cpus_free Number of unallocated CPUs
+ * @param int $mem_total Memory of the node in MiB
+ * @param int $mem_free Unallocated memory in MiB
+ * @param int $gpus_total Number of GPUs on the node
+ * @param int $gpus_free Number of unallocated GPUs
+ * @return array Human-readable reasons, empty if the node is usable
+ */
+function _get_unusable_reasons(array $state, int $cpus_total, int $cpus_free, int $mem_total, int $mem_free, int $gpus_total, int $gpus_free): array {
+    foreach (UNUSABLE_NODE_STATES as $unusable_state => $reason) {
+        if (in_array($unusable_state, $state, TRUE))
+            return [$reason];
+    }
+
+    $reasons = [];
+    if ($cpus_free < min(config('unusable_min_free_cpus'), $cpus_total))
+        $reasons[] = $cpus_free === 0 ? 'CPUs full' : 'only ' . _format_count($cpus_free, 'CPU') . ' free';
+    if ($mem_free < min(config('unusable_min_free_mem_gib') * 1024, $mem_total))
+        $reasons[] = $mem_free === 0 ? 'Memory full' : 'only ' . number_format($mem_free, 0, '.', ',') . ' MiB memory free';
+    if ($gpus_free < min(config('unusable_min_free_gpus'), $gpus_total))
+        $reasons[] = $gpus_free === 0 ? 'GPUs full' : 'only ' . _format_count($gpus_free, 'GPU') . ' free';
+
+    return $reasons;
+}
+
+/**
+ * Formats a count with its noun in singular or plural.
+ *
+ * @param int $count The count
+ * @param string $noun Singular form of the noun
+ * @return string The formatted count, e.g. "2 CPUs"
+ */
+function _format_count(int $count, string $noun): string {
+    return number_format($count, 0, '.', ',') . ' ' . $noun . ($count === 1 ? '' : 's');
 }
 
 /**
@@ -177,9 +252,55 @@ function _build_node_user_breakdown(array $running_jobs, string $node): array {
 }
 
 /**
+ * Renders the row of key figures above the cluster summary.
+ * Resources that the cluster does not have (e.g. GPUs) are left out.
+ *
+ * @param array $totals Cluster totals, see _render_cluster_summary()
+ * @param int $node_count Number of nodes in the cluster
+ * @param int $unusable_node_count Number of nodes with unusable resources
+ * @return string The tiles as HTML string.
+ */
+function _render_stat_tiles(array $totals, int $node_count, int $unusable_node_count): string {
+    $tiles = [['Nodes', number_format($node_count, 0, '.', ','), $unusable_node_count . ' with unusable resources']];
+
+    $resources = [
+        ['CPUs', $totals['cpus_alloc'], $totals['cpus'], $totals['cpus_unusable'], 1, ''],
+        ['Memory', $totals['mem_alloc'], $totals['mem_total'], $totals['mem_unusable'], 1024, ' GiB'],
+        ['GPUs', $totals['gpus_used'], $totals['gpus_total'], $totals['gpus_unusable'], 1, ''],
+    ];
+    foreach ($resources as [$label, $used, $total, $unusable, $divisor, $unit]) {
+        if ($total <= 0)
+            continue;
+
+        // Amounts that round down to zero (e.g. a few MiB of memory) are shown as "< 1".
+        $unusable_text = number_format($unusable / $divisor, 0, '.', ',');
+        if ($unusable_text === '0')
+            $unusable_text = '&lt; 1';
+
+        // Available means neither allocated nor unusable, so it can be smaller than the free share.
+        $tiles[] = [
+            $label,
+            number_format(min(100.0, $used / $total * 100), 0) . ' %'
+                . ' <span class="stat-value-secondary">/ '
+                . number_format(max(0.0, ($total - $used - $unusable) / $total * 100), 0) . ' % available</span>',
+            number_format($used / $divisor, 0, '.', ',') . ' / ' . number_format($total / $divisor, 0, '.', ',') . $unit . ' in use'
+                . ($unusable > 0 ? ', ' . $unusable_text . $unit . ' not available' : ''),
+        ];
+    }
+
+    $html = '<div class="stat-tiles">';
+    foreach ($tiles as [$label, $value, $note]) {
+        $html .= '<div class="stat-tile"><div class="stat-label">' . $label . '</div>'
+               . '<div class="stat-value">' . $value . '</div>'
+               . '<div class="stat-note">' . $note . '</div></div>';
+    }
+    return $html . '</div>' . "\n";
+}
+
+/**
  * Renders the cluster-wide resource summary card.
  * Shows stacked progress bars for CPUs, Memory, and GPUs across all nodes.
- * Striped yellow segments mark resources on nodes where all CPUs or memory are already taken.
+ * Striped yellow segments mark free resources on nodes that are unavailable or below the minimum free resources.
  *
  * @param array $totals          Keys: cpus, cpus_alloc, mem_total, mem_alloc,
  *                                     gpus_total, gpus_used, cpus_unusable, mem_unusable, gpus_unusable
@@ -187,8 +308,11 @@ function _build_node_user_breakdown(array $running_jobs, string $node): array {
  * @param bool  $show_users      Whether per-user breakdown is currently active (GET param set)
  * @param string $nonce          CSP nonce for the inline script
  * @param bool  $can_show_users  Whether the current user is allowed to see the per-user breakdown
+ * @param bool  $show_plow       Whether p_low usage is shown in the overview bars
+ * @param array $unusable_nodes  Nodes with unusable resources, see _render_unusable_nodes_row()
+ * @return string The summary card as HTML string.
  */
-function _render_cluster_summary(array $totals, array $user_breakdown, bool $show_users, string $nonce = '', bool $can_show_users = FALSE, bool $show_plow = FALSE): string {
+function _render_cluster_summary(array $totals, array $user_breakdown, bool $show_users, string $nonce = '', bool $can_show_users = FALSE, bool $show_plow = FALSE, array $unusable_nodes = []): string {
     $has_gpu  = $totals['gpus_total'] > 0;
     $has_plow = $show_users && (
         array_sum(array_column($user_breakdown, 'cpus_pl')) +
@@ -233,19 +357,25 @@ function _render_cluster_summary(array $totals, array $user_breakdown, bool $sho
 
     if (!$show_users && $show_plow && ($totals['cpus_plow'] > 0 || $totals['mem_plow'] > 0 || $totals['gpus_plow'] > 0)) {
         $html .= '<tr><td></td><td><small class="text-muted">'
-               . '<span style="display:inline-block;width:14px;height:14px;vertical-align:middle;'
-               . 'background:repeating-linear-gradient(45deg,#0d6efd,#0d6efd 4px,#9ec5fe 4px,#9ec5fe 8px);'
-               . 'border:1px solid #ccc"></span>'
+               . '<span class="legend-swatch legend-swatch-plow"></span>'
                . ' Striped: <span class="monospaced">p_low</span> partition jobs'
                . '</small></td></tr>' . "\n";
     }
     if ($totals['cpus_unusable'] > 0 || $totals['mem_unusable'] > 0 || $totals['gpus_unusable'] > 0) {
+        $minimums = [];
+        if (config('unusable_min_free_cpus') > 0)
+            $minimums[] = _format_count(config('unusable_min_free_cpus'), 'CPU');
+        if (config('unusable_min_free_mem_gib') > 0)
+            $minimums[] = config('unusable_min_free_mem_gib') . ' GiB RAM';
+        if ($has_gpu && config('unusable_min_free_gpus') > 0)
+            $minimums[] = _format_count(config('unusable_min_free_gpus'), 'GPU');
+
         $html .= '<tr><td></td><td><small class="text-muted">'
-               . '<span style="display:inline-block;width:14px;height:14px;vertical-align:middle;'
-               . 'background:repeating-linear-gradient(45deg,#ffc107,#ffc107 4px,#fff3cd 4px,#fff3cd 8px);'
-               . 'border:1px solid #ccc"></span>'
-               . ' Unusable: free resources on nodes where all CPUs or memory are already allocated'
+               . '<span class="legend-swatch legend-swatch-unusable"></span>'
+               . ' Unusable: node unavailable'
+               . ($minimums ? ' or fewer than ' . implode(' or ', $minimums) . ' available' : '')
                . '</small></td></tr>' . "\n";
+        $html .= _render_unusable_nodes_row($unusable_nodes);
     }
 
     $html .= '</table>' . "\n";
@@ -265,6 +395,46 @@ function _render_cluster_summary(array $totals, array $user_breakdown, bool $sho
 }
 
 /**
+ * Renders the table row listing every node with unusable resources and why they are unusable.
+ * Nodes beyond UNUSABLE_NODES_VISIBLE are hidden behind a "Show more" toggle.
+ *
+ * @param array $unusable_nodes List of nodes, each with the keys name, reasons, cpus, mem, gpus
+ * @return string The &lt;tr&gt; as HTML string.
+ */
+function _render_unusable_nodes_row(array $unusable_nodes): string {
+    $items = [];
+    foreach ($unusable_nodes as $node) {
+        $details = [];
+        if ($node['gpus'] > 0)
+            $details[] = _format_count($node['gpus'], 'unusable GPU');
+        if ($node['cpus'] > 0)
+            $details[] = _format_count($node['cpus'], 'unusable CPU');
+        if ($node['mem'] > 0)
+            $details[] = number_format($node['mem'], 0, '.', ',') . ' MiB unusable memory';
+
+        $name_e = htmlspecialchars($node['name'], ENT_QUOTES, 'UTF-8');
+        $items[] = '<li><a href="#node-' . $name_e . '" class="monospaced">' . $name_e . '</a>: '
+                 . implode(', ', $details) . ' (' . implode(', ', $node['reasons']) . ')</li>';
+    }
+
+    $html = '<tr><td></td><td><small class="text-muted">Nodes with unusable resources:'
+          . '<ul class="mb-0">' . implode('', array_slice($items, 0, UNUSABLE_NODES_VISIBLE)) . '</ul>';
+
+    if (count($items) > UNUSABLE_NODES_VISIBLE) {
+        // Bootstrap keeps the .collapsed class of the button in sync; style.css swaps the label based on it.
+        $html .= '<ul class="mb-0 collapse" id="unusableNodesMore">'
+               . implode('', array_slice($items, UNUSABLE_NODES_VISIBLE)) . '</ul>'
+               . '<button class="btn btn-link btn-sm p-0 unusable-nodes-toggle collapsed" type="button" data-bs-toggle="collapse"'
+               . ' data-bs-target="#unusableNodesMore" aria-expanded="false" aria-controls="unusableNodesMore">'
+               . '<span class="label-more">Show more</span>'
+               . '<span class="label-less">Show less</span>'
+               . '</button>';
+    }
+
+    return $html . '</small></td></tr>' . "\n";
+}
+
+/**
  * Renders one &lt;tr&gt; for the cluster summary table: label + stacked progress bar + text summary.
  */
 function _render_cluster_bar_row_html(array $res_def, array $user_breakdown, bool $show_users): string {
@@ -280,10 +450,10 @@ function _render_cluster_bar_row_html(array $res_def, array $user_breakdown, boo
     $unusable_cap = max(0, min($total - $used, $unusable));
     $pct_unusable = round($unusable_cap / $total * 100, 1);
 
-    $html  = '<tr><td style="white-space:nowrap;padding-right:12px">'
+    $html  = '<tr><td class="summary-label">'
            . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . ':</td>';
-    $html .= '<td style="width:99%">';
-    $html .= '<div class="progress" style="height:22px">';
+    $html .= '<td class="summary-bar">';
+    $html .= '<div class="progress progress-tall">';
 
     if ($show_users && !empty($user_breakdown)) {
         foreach ($user_breakdown as $user => $res) {
@@ -298,14 +468,14 @@ function _render_cluster_bar_row_html(array $res_def, array $user_breakdown, boo
                 $tip    = $user_e . ($is_pl ? ' (p_low)' : '') . ': '
                         . number_format($val, 0, '.', ',') . $suffix . ' (' . $pct . '%)';
                 if ($is_pl) {
-                    $seg_cls = 'progress-bar progress-bar-striped bg-secondary';
-                    $seg_sty = 'width:' . $pct . '%;border-right:2px solid rgba(255,255,255,0.55)';
+                    $seg_cls = 'progress-bar progress-segment plow-stripes';
+                    $seg_sty = 'width:' . $pct . '%';
                     $seg_txt = $pct >= 10 ? $user_e : '';
                 } else {
                     $color   = _user_color($user);
-                    $seg_cls = 'progress-bar';
+                    $seg_cls = 'progress-bar progress-segment';
                     $seg_sty = 'width:' . $pct . '%;background-color:' . $color['hex']
-                             . ';color:' . $color['text'] . ';border-right:2px solid rgba(255,255,255,0.55)';
+                             . ';color:' . $color['text'];
                     $seg_txt = $pct >= 8 ? $user_e : '';
                 }
                 $html .= '<div class="' . $seg_cls . '" role="progressbar" style="' . $seg_sty . '"'
@@ -330,8 +500,8 @@ function _render_cluster_bar_row_html(array $res_def, array $user_breakdown, boo
         if ($plow > 0) {
             $pct_plow = round($plow / $total * 100, 1);
             $tip_p = 'p_low jobs: ' . number_format($plow, 0, '.', ',') . $suffix . ' (' . $pct_plow . '%)';
-            $html .= '<div class="progress-bar" role="progressbar"'
-                   . ' style="width:' . $pct_plow . '%;background:repeating-linear-gradient(45deg,#0d6efd,#0d6efd 6px,#9ec5fe 6px,#9ec5fe 12px)"'
+            $html .= '<div class="progress-bar progress-bar-plow" role="progressbar"'
+                   . ' style="width:' . $pct_plow . '%"'
                    . ' data-bs-toggle="tooltip" data-bs-trigger="hover focus"'
                    . ' title="' . htmlspecialchars($tip_p, ENT_QUOTES, 'UTF-8') . '">'
                    . $pct_plow . '%</div>';
@@ -339,7 +509,7 @@ function _render_cluster_bar_row_html(array $res_def, array $user_breakdown, boo
     }
 
     if ($pct_unusable > 0) {
-        $tip_u = 'Unusable (CPU-full nodes): '
+        $tip_u = 'Unusable (node unavailable or below the minimum free resources): '
                . number_format($unusable_cap, 0, '.', ',') . $suffix . ' (' . $pct_unusable . '%)';
         $html .= '<div class="progress-bar progress-bar-striped bg-warning text-dark" role="progressbar"'
                . ' style="width:' . $pct_unusable . '%"'
@@ -352,7 +522,7 @@ function _render_cluster_bar_row_html(array $res_def, array $user_breakdown, boo
            . number_format($used, 0, '.', ',') . ' / ' . number_format($total, 0, '.', ',')
            . $suffix . ' in use (' . $pct_used . '%)';
     if ($pct_unusable > 0) {
-        $html .= ' &mdash; <span class="text-warning fw-bold">'
+        $html .= ' &mdash; <span class="text-unusable">'
                . number_format($unusable_cap, 0, '.', ',') . $suffix . ' unusable</span>';
     }
     $html .= '</small>';
@@ -381,13 +551,13 @@ function _build_user_badges(array $user_breakdown, bool $is_plow, bool $has_mem,
             $det[] = number_format($res['gpus'.$sfx], 0, '.', ',') . ' GPUs';
         $det_str = empty($det) ? '' : ': ' . htmlspecialchars(implode(', ', $det), ENT_QUOTES, 'UTF-8');
         if ($is_plow) {
-            $html .= '<span class="badge bg-secondary progress-bar-striped text-white" style="background-size:1rem 1rem">'
-                   . '<a href="?action=users&user_name=' . $user_e . '" class="text-white" style="text-decoration:none">'
+            $html .= '<span class="badge plow-stripes">'
+                   . '<a href="?action=users&user_name=' . $user_e . '" class="text-reset text-decoration-none">'
                    . $user_e . '</a>' . $det_str . '</span>';
         } else {
             $color = _user_color($user);
             $html .= '<span class="badge" style="background-color:' . $color['hex'] . ';color:' . $color['text'] . '">'
-                   . '<a href="?action=users&user_name=' . $user_e . '" style="color:' . $color['text'] . ';text-decoration:none">'
+                   . '<a href="?action=users&user_name=' . $user_e . '" class="text-decoration-none" style="color:' . $color['text'] . '">'
                    . $user_e . '</a>' . $det_str . '</span>';
         }
     }
@@ -398,13 +568,13 @@ function _build_user_badges(array $user_breakdown, bool $is_plow, bool $has_mem,
  * Renders badge legend rows (regular + p_low) for the cluster summary.
  */
 function _render_cluster_legend_row(array $user_breakdown, bool $has_mem, bool $has_gpu, bool $has_plow): string {
-    $html = '<tr><td style="white-space:nowrap">Users:</td>'
-          . '<td><div style="display:flex;flex-wrap:wrap;gap:4px">'
+    $html = '<tr><td class="summary-label">Users:</td>'
+          . '<td><div class="d-flex flex-wrap gap-1">'
           . _build_user_badges($user_breakdown, FALSE, $has_mem, $has_gpu)
           . '</div></td></tr>' . "\n";
     if ($has_plow) {
-        $html .= '<tr><td style="white-space:nowrap"><span class="monospaced">p_low</span>:</td>'
-               . '<td><div style="display:flex;flex-wrap:wrap;gap:4px">'
+        $html .= '<tr><td class="summary-label"><span class="monospaced">p_low</span>:</td>'
+               . '<td><div class="d-flex flex-wrap gap-1">'
                . _build_user_badges($user_breakdown, TRUE, $has_mem, $has_gpu)
                . '</div></td></tr>' . "\n";
     }
@@ -490,12 +660,12 @@ function _render_user_breakdown(array $user_breakdown, int $cpu_total, int $mem_
         if (!$res_def['show'])
             continue;
         $total = $res_def['total'];
-        $label_btn = '<button type="button" class="btn p-0 text-start" style="display:flex;align-items:flex-start;gap:0.25em" data-bs-toggle="tooltip" data-bs-trigger="click focus" data-bs-placement="top"'
+        $label_btn = '<button type="button" class="btn p-0 text-start info-btn" data-bs-toggle="tooltip" data-bs-trigger="click focus" data-bs-placement="top"'
                    . ' title="' . htmlspecialchars($res_def['tooltip'], ENT_QUOTES, 'UTF-8') . '">'
-                   . '<i style="flex-shrink:0" title="Click here for more information">&#9432;</i>' . $res_def['label']
+                   . '<i class="info-icon" title="Click here for more information">&#9432;</i>' . $res_def['label']
                    . '</button>';
         $html .= '<tr><td>' . $label_btn . '</td><td>';
-        $html .= '<div class="progress" style="height:20px">';
+        $html .= '<div class="progress progress-tall">';
 
         // Regular (colored) segments — one per individual job, with a white divider between jobs
         foreach ($user_breakdown as $user => $res) {
@@ -510,8 +680,8 @@ function _render_user_breakdown(array $user_breakdown, int $cpu_total, int $mem_
                 $pct   = min(100.0, round($val / $total * 100, 1));
                 $val_f = number_format($val, 0, '.', ',');
                 $tooltip = $user_e . ': ' . $val_f . $res_def['suffix'] . ' (' . $pct . '%)';
-                $html .= '<div class="progress-bar" role="progressbar"'
-                       . ' style="width:' . $pct . '%;background-color:' . $color['hex'] . ';color:' . $color['text'] . ';border-right:2px solid rgba(255,255,255,0.55)"'
+                $html .= '<div class="progress-bar progress-segment" role="progressbar"'
+                       . ' style="width:' . $pct . '%;background-color:' . $color['hex'] . ';color:' . $color['text'] . '"'
                        . ' data-bs-toggle="tooltip" data-bs-trigger="hover focus"'
                        . ' title="' . htmlspecialchars($tooltip, ENT_QUOTES, 'UTF-8') . '">'
                        . ($pct >= 12 ? $user_e : '') . '</div>';
@@ -530,8 +700,8 @@ function _render_user_breakdown(array $user_breakdown, int $cpu_total, int $mem_
                 $pct   = min(100.0, round($val / $total * 100, 1));
                 $val_f = number_format($val, 0, '.', ',');
                 $tooltip = $user_e . ' (p_low): ' . $val_f . $res_def['suffix'] . ' (' . $pct . '%)';
-                $html .= '<div class="progress-bar progress-bar-striped bg-secondary" role="progressbar"'
-                       . ' style="width:' . $pct . '%;border-right:2px solid rgba(255,255,255,0.55)"'
+                $html .= '<div class="progress-bar progress-segment plow-stripes" role="progressbar"'
+                       . ' style="width:' . $pct . '%"'
                        . ' data-bs-toggle="tooltip" data-bs-trigger="hover focus"'
                        . ' title="' . htmlspecialchars($tooltip, ENT_QUOTES, 'UTF-8') . '">'
                        . ($pct >= 12 ? $user_e : '') . '</div>';
@@ -543,22 +713,22 @@ function _render_user_breakdown(array $user_breakdown, int $cpu_total, int $mem_
 
     // Legend rows
     $html .= '<tr><td>'
-           . '<button type="button" class="btn p-0 text-start" style="display:flex;align-items:flex-start;gap:0.25em" data-bs-toggle="tooltip" data-bs-trigger="click focus" data-bs-placement="top"'
+           . '<button type="button" class="btn p-0 text-start info-btn" data-bs-toggle="tooltip" data-bs-trigger="click focus" data-bs-placement="top"'
            . ' title="Users with running jobs on this node and their total resource usage (sum of all their jobs).">'
-           . '<i style="flex-shrink:0" title="Click here for more information">&#9432;</i>Normal jobs:'
+           . '<i class="info-icon" title="Click here for more information">&#9432;</i>Normal jobs:'
            . '</button>'
            . '</td>'
-           . '<td><div style="display:flex;flex-wrap:wrap;gap:4px">'
+           . '<td><div class="d-flex flex-wrap gap-1">'
            . _build_user_badges($user_breakdown, FALSE, $has_mem, $has_gpu)
            . '</div></td></tr>';
     if ($has_plow) {
         $html .= '<tr><td>'
-               . '<button type="button" class="btn p-0 text-start" style="display:flex;align-items:flex-start;gap:0.25em" data-bs-toggle="tooltip" data-bs-trigger="click focus" data-bs-placement="top"'
+               . '<button type="button" class="btn p-0 text-start info-btn" data-bs-toggle="tooltip" data-bs-trigger="click focus" data-bs-placement="top"'
                . ' title="Users with running jobs in the low-priority partition (p_low) on this node.">'
-               . '<i style="flex-shrink:0" title="Click here for more information">&#9432;</i><span class="monospaced">p_low</span> jobs:'
+               . '<i class="info-icon" title="Click here for more information">&#9432;</i><span class="monospaced">p_low</span> jobs:'
                . '</button>'
                . '</td>'
-               . '<td><div style="display:flex;flex-wrap:wrap;gap:4px">'
+               . '<td><div class="d-flex flex-wrap gap-1">'
                . _build_user_badges($user_breakdown, TRUE, $has_mem, $has_gpu)
                . '</div></td></tr>';
     }
@@ -598,22 +768,9 @@ function get_usage(array $data, array $user_breakdown = [], string $show_users_t
     $templateBuilder->setParam("ALLOC_MEM_PERCENTAGE", number_format($data["mem_total"] > 0 ? $data["mem_alloc"]/$data["mem_total"]*100 : 0, 2));
     $templateBuilder->setParam("ALLOC_MEM", number_format($data["mem_alloc"], 0, '.', ','));
 
-    $gres = $data["gres"];
-    $gres_used = $data["gres_used"];
-    if($gres == ""){
-        $gpus = 0;
-        $gpus_used = 0;
-        $gpus_percentage = 0;
-    }
-    else {
-
-        $gpus = preg_replace('/.*:(\d+)(?:\(.*\))?$/', '$1', $gres);
-        $gpus_used = preg_replace('/.*:(\d+)(?:\(.*\))?$/', '$1', $gres_used);
-        // For debugging
-        //echo "GPUs='$gpus', gpus_used='$gpus_used', gres='$gres', gres_used='$gres_used'";
-        $gpus_percentage = (int)$gpus > 0 ? (int)$gpus_used / (int)$gpus * 100 : 0;
-    }
-    $templateBuilder->setParam("GPU_PERCENTAGE", number_format($gpus_percentage, 2));
+    $gpus = \utils\count_gpus($data["gres"]);
+    $gpus_used = \utils\count_gpus($data["gres_used"]);
+    $templateBuilder->setParam("GPU_PERCENTAGE", number_format($gpus > 0 ? $gpus_used / $gpus * 100 : 0, 2));
     $templateBuilder->setParam("GPU_USED", $gpus_used);
     $templateBuilder->setParam("GPU_TOTAL", $gpus);
 
@@ -625,7 +782,7 @@ function get_usage(array $data, array $user_breakdown = [], string $show_users_t
     ));
 
     $templateBuilder->setParam("STATE", implode(", ", $data["state"] ?? []));
-    $state_color = "#f9c98f"; # orange
+    $state_class = "node-state-other";
     if(
         in_array("IDLE", $data["state"]) ||
         in_array("MIX", $data["state"]) ||
@@ -633,7 +790,7 @@ function get_usage(array $data, array $user_breakdown = [], string $show_users_t
         in_array("ALLOC", $data["state"]) ||
         in_array("ALLOCATED", $data["state"])
     ){
-        $state_color = "#c1dead"; # green
+        $state_class = "node-state-ok";
     }
     elseif (
         in_array("DOWN", $data["state"]) ||
@@ -642,9 +799,9 @@ function get_usage(array $data, array $user_breakdown = [], string $show_users_t
         in_array("DRAINING", $data["state"]) ||
         in_array("FAIL", $data["state"])
     ) {
-        $state_color = "#deadae"; # Red
+        $state_class = "node-state-bad";
     }
-    $templateBuilder->setParam("STATE_COLOR", $state_color);
+    $templateBuilder->setParam("STATE_CLASS", $state_class);
 
     $templateBuilder->setParam("ARCHITECTURE", $data["architecture"] ?? '');
     $templateBuilder->setParam("BOARDS", $data["boards"] ?? '');

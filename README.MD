@@ -328,8 +328,6 @@ In a production environment, you likely want to combine this docker setup with a
 
 - **Multiple clusters:** The dashboard assumes a single Slurm cluster. It may work with multiple clusters, but changing a user's default account can cause display issues — the new default account is set correctly in slurmdb, but the old one may still be shown in the UI. The root cause is currently unknown.
 
-- **Deleted users:** Users deleted via the dashboard can be reactivated using `sacctmgr`. However, if a deleted user's associations are modified through the dashboard, or if the user is re-added via "Add user", the slurmdb entry becomes corrupt: the deleted flag can no longer be removed, neither via `sacctmgr` nor via slurmrestd, and the user entry is corrupted.
-
 ## License
 This project is currently licensed under the [MIT License](https://github.com/nikolaussuess/slurm-dashboard/blob/master/LICENSE).
 

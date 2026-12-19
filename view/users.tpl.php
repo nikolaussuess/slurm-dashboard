@@ -113,7 +113,12 @@ EOF;
  * @return string Rendered HTML
  */
 function get_user(string $user_name, array $user_arr, array $shares) : string {
-    $contents = '<a href="?action=users" class="btn btn-outline-secondary btn-sm mb-2">Back to the user table</a>';
+    // Only privileged users may list all users, so disable the link for everyone else
+    if (\auth\current_user_is_privileged()) {
+        $contents = '<a href="?action=users" class="btn btn-outline-secondary btn-sm mb-2">Back to the user table</a>';
+    } else {
+        $contents = '<a class="btn btn-outline-secondary btn-sm mb-2 disabled" role="button" aria-disabled="true">Back to the user table</a>';
+    }
 
     $user_name = htmlspecialchars($user_name);
 

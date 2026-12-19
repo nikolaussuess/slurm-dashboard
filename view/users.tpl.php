@@ -278,7 +278,6 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): st
 
     if ($is_edit && $user_arr !== NULL) {
         $username_e     = htmlspecialchars($user_arr['name'], ENT_QUOTES, 'UTF-8');
-        $form_title     = "Edit user " . $username_e;
         // Username is shown as plain text; the hidden field carries it to the POST handler.
         $username_field = '<p class="form-control-plaintext mb-0">' . $username_e . '</p>'
             . '<input type="hidden" name="username" value="' . $username_e . '">';
@@ -286,17 +285,15 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): st
         $submit_label   = "Save Changes";
         $cancel_url     = "?action=users&user_name=" . $username_e;
     } else {
-        $form_title     = "Add new user";
         // The username pattern mirrors \utils\is_valid_username() for early client-side feedback.
         $username_field = '<input type="text" class="form-control" id="username" name="username"'
-            . ' placeholder="e.g. johndoe" required pattern="[a-z_][a-z0-9_-]{0,31}">';
+            . ' placeholder="e.g. johndoe" required pattern="[a-z_][a-z0-9_\\-]{0,31}">';
         $form_action    = "?action=users&do=add";
         $submit_label   = "Add User";
         $cancel_url     = "?action=users";
     }
 
     $tpl = new TemplateLoader("edit_user_form.html");
-    $tpl->setParam("FORM_TITLE",          $form_title);
     $tpl->setParam("FORM_ACTION",         $form_action);
     $tpl->setParam("USERNAME_FIELD",      $username_field);
     $tpl->setParam("ACCOUNTS_TABLE",      $table);
@@ -531,7 +528,8 @@ function get_delete_user_confirm(string $user_name): string {
     $cancel = '?action=users&user_name=' . $name_e;
     return '<div class="alert alert-danger" role="alert">'
         . '<strong>Delete user <code>' . $name_e . '</code>?</strong><br>'
-        . 'This will permanently remove the user and all their associations from slurmdb.'
+        . 'This will remove the user and all their associations from slurmdb. '
+        . 'If the user has jobs, slurmdb only marks the user as deleted to keep the job history.'
         . '</div>'
         . '<form method="post" action="?action=users&do=delete&user_name=' . $name_e . '">'
         . '<input type="hidden" name="csrf_token" value="' . \auth\get_csrf_token() . '">'

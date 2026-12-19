@@ -192,23 +192,20 @@ function get_account_form(bool $is_edit, ?array $account_arr, ?array $root_assoc
 
     if ($is_edit && $account_arr !== NULL) {
         $account_name_e = htmlspecialchars($account_arr['name'], ENT_QUOTES, 'UTF-8');
-        $form_title     = 'Edit account ' . $account_name_e;
         $name_field     = '<p class="form-control-plaintext mb-0"><code>' . $account_name_e . '</code></p>'
             . '<input type="hidden" name="account_name" value="' . $account_name_e . '">';
         $form_action    = '?action=accounts&do=edit&account_name=' . $account_name_e;
         $submit_label   = 'Save Changes';
         $cancel_url     = '?action=accounts&account_name=' . $account_name_e;
     } else {
-        $form_title   = 'Add new account';
         $name_field   = '<input type="text" class="form-control" id="account_name" name="account_name"'
-            . ' placeholder="e.g. physics" required pattern="[a-z_][a-z0-9_-]{0,254}">';
+            . ' placeholder="e.g. physics" required pattern="[a-z_][a-z0-9_\\-]{0,254}">';
         $form_action  = '?action=accounts&do=add';
         $submit_label = 'Add Account';
         $cancel_url   = '?action=accounts';
     }
 
     $tpl = new TemplateLoader('edit_account_form.html');
-    $tpl->setParam('FORM_TITLE',              $form_title);
     $tpl->setParam('FORM_ACTION',             $form_action);
     $tpl->setParam('NAME_FIELD',              $name_field);
     $tpl->setParam('DESCRIPTION',             htmlspecialchars($current_desc, ENT_QUOTES, 'UTF-8'));

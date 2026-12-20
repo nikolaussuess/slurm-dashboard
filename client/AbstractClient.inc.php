@@ -513,6 +513,44 @@ abstract class AbstractClient implements Client {
             );
         }
 
+        // Slurm refuses to remove an association that still has active (e.g. pending or running) jobs,
+        // but only in the last step below, after the other changes have already been saved. So check
+        // this before any write: the user is either saved completely or not at all.
+        $removed_accounts = array_diff($old_accounts, array_column($new_associations, 'account'));
+        if (!empty($removed_accounts)) {
+            // No cache: this must reflect the current queue
+            $jobs_json = RequestFactory::newRequest()->request_json("jobs", 'slurm', static::api_version, FALSE);
+            log_errors_and_warnings_in_slurmrestd_response($jobs_json, 'GET /slurm/jobs: ');
+            if (!array_key_exists('jobs', $jobs_json) || (empty($jobs_json['jobs']) && !empty($jobs_json['errors']))) {
+                $this->_throw_RequestFailedException_on_error(
+                    $jobs_json,
+                    'Could not check the active jobs of user ' . $username . '.',
+                    TRUE,
+                    "Response of GET /slurm/jobs does not contain a 'jobs' key or is empty with errors."
+                );
+            }
+
+            $active_jobs = [];
+            foreach ($jobs_json['jobs'] as $json_job) {
+                // A job in one of these states is finished; every other job in the queue is active.
+                if ($json_job['user_name'] === $username
+                    && in_array($json_job['account'], $removed_accounts, TRUE)
+                    && empty(array_intersect((array)$json_job['job_state'],
+                        ['BOOT_FAIL', 'CANCELLED', 'COMPLETED', 'DEADLINE', 'FAILED', 'NODE_FAIL', 'OUT_OF_MEMORY', 'PREEMPTED', 'TIMEOUT'])))
+                    $active_jobs[$json_job['account']][] = $json_job['job_id'];
+            }
+
+            if (!empty($active_jobs)) {
+                foreach ($active_jobs as $account => $job_ids) {
+                    addError("Account " . htmlspecialchars($account, ENT_QUOTES, 'UTF-8') . " cannot be removed from user "
+                        . htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . ", because the user has active jobs in it: "
+                        . implode(', ', array_map('intval', $job_ids)) . ". Cancel them or wait until they have finished.");
+                }
+                addError("Nothing was changed.");
+                return FALSE;
+            }
+        }
+
         $success = TRUE;
 
         // How the default account is set (all steps are restricted to $cluster):
@@ -607,8 +645,7 @@ abstract class AbstractClient implements Client {
 
         // Remove associations no longer in the new set.
         // Each association must be deleted individually; slurmdb has no bulk-replace endpoint.
-        $new_account_names = array_column($new_associations, 'account');
-        foreach (array_diff($old_accounts, $new_account_names) as $account) {
+        foreach ($removed_accounts as $account) {
             // DELETE /slurmdb/{ver}/associations?user=...&account=...&cluster=...
             $endpoint = "associations?user=" . urlencode($username)
                 . "&account=" . urlencode($account)

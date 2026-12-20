@@ -366,8 +366,10 @@ interface Client{
      * @param array $new_associations Associations to set, each with keys:
      *   'account' (string), 'qos' (string[]), 'default_qos' (string).
      * @param array $old_accounts Flat list of current account names; used to compute removals on edit.
-     * @param string|null $admin_level Administrator level ('None', 'Operator', 'Administrator'), or NULL for 'None'.
-     * @return bool TRUE on success.
+     * @param ?string $admin_level Administrator level ('None', 'Operator', 'Administrator'), or NULL for 'None'.
+     * @return bool TRUE on success. FALSE if a step failed (errors are shown via addError()); if an account to be
+     *              removed still has active jobs of the user, FALSE is returned before anything is changed.
+     * @throws \exceptions\RequestFailedException If the job queue cannot be read to check for active jobs.
      */
     function save_user(string $username, string $default_account, array $new_associations = [], array $old_accounts = [], ?string $admin_level = NULL): bool;
 

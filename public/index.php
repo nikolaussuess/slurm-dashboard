@@ -156,7 +156,7 @@ if( isset($_SESSION['USER']) ){
             $partition_name = $_GET['partition_name'] ?? NULL;
             if ($partition_name === NULL) {
                 $title = 'Partitions';
-                $contents .= \view\actions\get_partitions_list($dao->get_partitions());
+                $contents .= \view\actions\get_partitions_list($dao->get_partitions(), is_string($_GET['orderby'] ?? NULL) ? $_GET['orderby'] : 'tier', $csp_nonce);
                 break;
             }
             $partition = is_string($partition_name) ? $dao->get_partition($partition_name) : NULL;

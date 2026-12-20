@@ -85,13 +85,34 @@ function _detail_section(string $title, array $rows): string {
 /**
  * Renders the list of all partitions.
  * @param array $partitions Partitions as returned by Client::get_partitions().
+ * @param string $order_by "tier" (lowest tier first, then by name) or "name"; other values fall back to "tier".
+ * @param string $nonce CSP nonce for inline scripts.
  * @return string Rendered HTML.
  */
-function get_partitions_list(array $partitions): string {
+function get_partitions_list(array $partitions, string $order_by, string $nonce): string {
     if (empty($partitions))
         return '<p class="text-muted">There are no partitions.</p>';
 
+    if ($order_by !== 'name')
+        $order_by = 'tier';
+    usort($partitions, fn($a, $b) => ($order_by === 'tier' ? $a['priority_tier'] <=> $b['priority_tier'] : 0)
+        ?: strnatcasecmp($a['name'], $b['name']));
+
     $contents = <<<EOF
+<div class="d-flex align-items-center gap-2 justify-content-end mb-2">
+    <b>Order by:</b>
+    <select id="orderBySelect" class="form-select form-select-sm w-auto">
+        <option value="tier">Tier</option>
+        <option value="name">Partition</option>
+    </select>
+</div>
+<script nonce="$nonce">
+    const orderBySelect = document.getElementById("orderBySelect");
+    orderBySelect.value = "$order_by";
+    orderBySelect.addEventListener("change", function () {
+        window.location.href = "?action=partitions&orderby=" + this.value;
+    });
+</script>
 <div class="table-responsive tableFixHead">
     <table class="table" id="partitiontable-table">
         <thead>

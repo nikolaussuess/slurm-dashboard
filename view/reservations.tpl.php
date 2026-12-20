@@ -259,6 +259,28 @@ function get_reservation_details(array $reservation, ?string $manage_disabled_re
 }
 
 /**
+ * Renders a collapsed explanation of advanced reservations for all users.
+ * @return string Rendered HTML
+ */
+function get_reservations_info() : string {
+    return <<<'EOF'
+<div class="alert maint-banner info-banner p-0" role="region" aria-label="About advanced reservations">
+    <button type="button" class="maint-banner-toggle collapsed" data-bs-toggle="collapse" data-bs-target="#reservation-info" aria-expanded="false" aria-controls="reservation-info">
+        <span class="maint-banner-icon" aria-hidden="true">&#8505;&#65039;</span>
+        <span class="fw-semibold">What are advanced reservations?</span>
+        <span class="maint-banner-chevron ms-auto" aria-hidden="true"></span>
+    </button>
+    <div class="collapse" id="reservation-info"><div class="maint-banner-body pt-3">
+        <p>An advanced reservation sets aside resources of the cluster (whole nodes or a number of nodes/cores) for a fixed time window, so that only the users and accounts listed in the reservation can run jobs on them. Slurm does not start other jobs on reserved nodes if they would still be running when the reservation begins.</p>
+        <p>To run a job inside a reservation you are allowed to use, submit it with <code>--reservation=&lt;name&gt;</code>, e.g. <code>sbatch --reservation=&lt;name&gt; job.sh</code> (also works with <code>srun</code> and <code>salloc</code>). Jobs without this option do not use the reservation.</p>
+        <p>Reservations can repeat (e.g. daily or weekly). Reservations with the flag <strong>MAINT</strong> are maintenance windows: the affected nodes are unavailable for regular jobs during this time. A job is only started before a maintenance if its time limit ends before the maintenance begins, so a shorter time limit (<code>--time</code>) can help your job to start earlier.</p>
+        <p>More information: <a href="https://slurm.schedmd.com/reservations.html" target="_blank" rel="noopener">https://slurm.schedmd.com/reservations.html</a></p>
+    </div></div>
+</div>
+EOF;
+}
+
+/**
  * Renders the reservation table with buttons to add and modify reservations.
  * @param array $reservations Reservations as returned by Client::get_reservations()
  * @param ?string $manage_disabled_reason NULL if the current user may manage reservations, otherwise the reason why not
@@ -266,7 +288,8 @@ function get_reservation_details(array $reservation, ?string $manage_disabled_re
  */
 function get_reservations(array $reservations, ?string $manage_disabled_reason) : string {
     $count = count($reservations);
-    $contents = '<div class="card mb-3" id="reservation-card">'
+    $contents = get_reservations_info()
+        . '<div class="card mb-3" id="reservation-card">'
         . '<div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">'
         . '<span class="fw-semibold">' . $count . ($count === 1 ? ' reservation' : ' reservations') . '</span>'
         . get_reservation_button('+ Add reservation', '?action=add-reservation', 'btn-primary btn-sm', $manage_disabled_reason)

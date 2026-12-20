@@ -875,7 +875,7 @@ footer {
 }
 
 .maint-banner-toggle:focus-visible {
-    outline: 2px solid var(--dash-maint);
+    outline: 2px solid var(--banner-accent, var(--dash-maint));
     outline-offset: -2px;
 }
 
@@ -902,7 +902,19 @@ footer {
 
 .maint-banner-body {
     padding: .1rem 1rem 1rem;
-    border-top: 1px solid var(--dash-maint);
+    border-top: 1px solid var(--banner-accent, var(--dash-maint));
+}
+
+/* Neutral variant of the collapsible banner, e.g. for the explanation on the reservations page */
+.maint-banner.info-banner {
+    --banner-accent: var(--bs-border-color);
+    background-color: var(--bs-tertiary-bg);
+    border-color: var(--bs-border-color);
+    border-left-color: var(--bs-secondary-color);
+}
+
+.info-banner .maint-banner-body p:last-child {
+    margin-bottom: 0;
 }
 
 .maint-list {

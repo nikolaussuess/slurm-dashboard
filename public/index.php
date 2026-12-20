@@ -42,6 +42,7 @@ require_once __DIR__ . '/../view/job.tpl.php';
 require_once __DIR__ . '/../view/slurm-queue.tpl.php';
 require_once __DIR__ . '/../view/job_history.tpl.php';
 require_once __DIR__ . '/../view/users.tpl.php';
+require_once __DIR__ . '/../view/partitions.tpl.php';
 require_once __DIR__ . '/../exceptions/ValidationException.inc.php';
 
 $dao = \client\ClientFactory::newClient();
@@ -133,6 +134,39 @@ if( isset($_SESSION['USER']) ){
             );
             break;
 
+        case 'nodes':
+            $node_name = $_GET['node_name'] ?? NULL;
+            if ($node_name === NULL) {
+                $title = 'Nodes';
+                $contents .= \view\actions\get_nodes_list($dao);
+                break;
+            }
+            if ( ! is_string($node_name) || ! in_array($node_name, $dao->getNodeList(), TRUE)) {
+                http_response_code(404);
+                addError("No such node.");
+                break;
+            }
+            $title = 'Node ' . htmlspecialchars($node_name, ENT_QUOTES, 'UTF-8');
+            $contents .= \view\actions\get_node_page($dao, $node_name);
+            break;
+
+        case 'partitions':
+            $partition_name = $_GET['partition_name'] ?? NULL;
+            if ($partition_name === NULL) {
+                $title = 'Partitions';
+                $contents .= \view\actions\get_partitions_list($dao->get_partitions());
+                break;
+            }
+            $partition = is_string($partition_name) ? $dao->get_partition($partition_name) : NULL;
+            if ($partition === NULL) {
+                http_response_code(404);
+                addError("No such partition.");
+                break;
+            }
+            $title = 'Partition ' . htmlspecialchars($partition_name, ENT_QUOTES, 'UTF-8');
+            $contents .= \view\actions\get_partition_view($partition);
+            break;
+
         case "job":
             if( ! isset($_GET['job_id']) || !ctype_digit($_GET['job_id'])){
                 http_response_code(404);
@@ -149,6 +183,14 @@ if( isset($_SESSION['USER']) ){
             $title = 'Job ' . $job_id_view;
             $exception = NULL;
             $in_slurm_queue = FALSE;
+            // Used to link nodes and partitions; without them (slurmctld down) the names are shown as text
+            try {
+                $node_names = $dao->getNodeList();
+                $partition_names = $dao->get_partition_list();
+            } catch (\exceptions\RequestFailedException $e) {
+                $node_names = [];
+                $partition_names = [];
+            }
             try {
                 $query = $dao->get_job($job_id_view);
                 if( $query == NULL ){
@@ -159,7 +201,7 @@ if( isset($_SESSION['USER']) ){
                 }
                 else {
                     $dependency_resolver = new \client\utils\DependencyResolver($dao);
-                    $job_sections['Job queue information'] = \view\actions\get_slurm_jobinfo($query, $dependency_resolver->renderDependencyListHTML($job_id_view) ?? '');
+                    $job_sections['Job queue information'] = \view\actions\get_slurm_jobinfo($query, $node_names, $partition_names, $dependency_resolver->renderDependencyListHTML($job_id_view) ?? '');
                     $in_slurm_queue = TRUE;
                 }
             } catch (\exceptions\RequestFailedException $e) {
@@ -182,7 +224,7 @@ if( isset($_SESSION['USER']) ){
                     }
                 }
                 else {
-                    $job_sections['Slurmdb information'] = \view\actions\get_slurmdb_jobinfo($query);
+                    $job_sections['Slurmdb information'] = \view\actions\get_slurmdb_jobinfo($query, $node_names, $partition_names);
                 }
             } catch (\exceptions\RequestFailedException $e) {
                 addError('Job history information: ' . $e->get_html_message());
@@ -626,7 +668,7 @@ if( isset($_SESSION['USER']) ){
 <body>
 
 <?php if(isset($_SESSION['USER'])):
-    $nav_items = ['usage' => 'Cluster Usage', 'jobs' => 'Queue', 'job_history' => 'Job history'];
+    $nav_items = ['usage' => 'Cluster Usage', 'jobs' => 'Queue', 'job_history' => 'Job history', 'partitions' => 'Partitions'];
     if( \auth\current_user_is_privileged() )
         $nav_items['users'] = 'Users';
 
@@ -634,7 +676,7 @@ if( isset($_SESSION['USER']) ){
     // $action is not a string for requests like ?action[]=x.
     $current_action = is_string($action ?? NULL) ? $action : '';
     $nav_active = [
-        'job' => 'jobs', 'cancel-job' => 'jobs', 'edit-job' => 'jobs', 'node-set-state' => 'usage'
+        'job' => 'jobs', 'cancel-job' => 'jobs', 'edit-job' => 'jobs', 'node-set-state' => 'usage', 'nodes' => 'usage'
     ][$current_action] ?? $current_action;
     $user_e = htmlspecialchars($_SESSION['USER'], ENT_QUOTES, 'UTF-8');
 ?>

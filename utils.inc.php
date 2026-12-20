@@ -361,6 +361,30 @@ function node_is_in_nodelist(string $node, string $nodelist): bool {
     return false;
 }
 
+/**
+ * Expands a Slurm nodelist string into single node names, e.g. node[01-03,07] to node01, node02, node03, node07.
+ * Zero padding of the numbers is kept. Parts that use other notations are returned unchanged.
+ * @param string $nodelist Nodelist string from Slurm.
+ * @return array List of node names; empty for '' and '?'.
+ */
+function expand_nodelist(string $nodelist): array {
+    if ($nodelist === '' || $nodelist === '?') return [];
+
+    $names = [];
+    foreach (_split_nodelist($nodelist) as $part) {
+        if ( ! preg_match('/^([^\[\]]+)\[([0-9,-]+)\]$/', $part, $m)) {
+            $names[] = $part;
+            continue;
+        }
+        foreach (explode(',', $m[2]) as $range) {
+            [$lo, $hi] = array_pad(explode('-', $range, 2), 2, $range);
+            for ($i = (int)$lo; $i <= (int)$hi; $i++)
+                $names[] = $m[1] . str_pad((string)$i, strlen($lo), '0', STR_PAD_LEFT);
+        }
+    }
+    return $names;
+}
+
 /** Splits a Slurm nodelist on top-level commas (skipping commas inside brackets). */
 function _split_nodelist(string $nodelist): array {
     $parts = [];

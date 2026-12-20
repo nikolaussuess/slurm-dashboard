@@ -155,7 +155,8 @@ function get_all_nodes_usage(\client\Client $dao, string $nonce = '', bool $show
         $nonce,
         $can_show_users,
         $show_plow_overview,
-        $unusable_nodes
+        $unusable_nodes,
+        array_column(array_column($node_infos, 0), 'node_name')
     );
 
     // Node-level toggle — must navigate to the exact same URLs as the cluster summary checkbox
@@ -214,6 +215,23 @@ function _get_unusable_reasons(array $state, int $cpus_total, int $cpus_free, in
  */
 function _format_count(int $count, string $noun): string {
     return number_format($count, 0, '.', ',') . ' ' . $noun . ($count === 1 ? '' : 's');
+}
+
+/**
+ * Formats the time since a node was booted, e.g. " (up for 3 days and 4 hours)".
+ * Below one day, hours and minutes are shown instead.
+ * @param string $boot_time Boot time as Y-m-d H:i:s, as returned by Client::get_node_info().
+ * @return string The uptime in brackets with a leading space; '' if the boot time is not a valid date or in the future.
+ */
+function _format_uptime(string $boot_time): string {
+    $boot = strtotime($boot_time);
+    if ($boot === FALSE || $boot > time())
+        return '';
+
+    $minutes = intdiv(time() - $boot, 60);
+    return ' (up for ' . ($minutes >= 1440
+        ? _format_count(intdiv($minutes, 1440), 'day') . ' and ' . _format_count(intdiv($minutes % 1440, 60), 'hour')
+        : _format_count(intdiv($minutes, 60), 'hour') . ' and ' . _format_count($minutes % 60, 'minute')) . ')';
 }
 
 /**
@@ -310,9 +328,10 @@ function _render_stat_tiles(array $totals, int $node_count, int $unusable_node_c
  * @param bool  $can_show_users  Whether the current user is allowed to see the per-user breakdown
  * @param bool  $show_plow       Whether p_low usage is shown in the overview bars
  * @param array $unusable_nodes  Nodes with unusable resources, see _render_unusable_nodes_row()
+ * @param array $node_names      Names of all nodes, each linked to its detail page
  * @return string The summary card as HTML string.
  */
-function _render_cluster_summary(array $totals, array $user_breakdown, bool $show_users, string $nonce = '', bool $can_show_users = FALSE, bool $show_plow = FALSE, array $unusable_nodes = []): string {
+function _render_cluster_summary(array $totals, array $user_breakdown, bool $show_users, string $nonce = '', bool $can_show_users = FALSE, bool $show_plow = FALSE, array $unusable_nodes = [], array $node_names = []): string {
     $has_gpu  = $totals['gpus_total'] > 0;
     $has_plow = $show_users && (
         array_sum(array_column($user_breakdown, 'cpus_pl')) +
@@ -378,6 +397,15 @@ function _render_cluster_summary(array $totals, array $user_breakdown, bool $sho
         $html .= _render_unusable_nodes_row($unusable_nodes);
     }
 
+    if (!empty($node_names)) {
+        $html .= '<tr><td class="summary-label"><a href="?action=nodes">Nodes</a>:</td><td>'
+               . implode(', ', array_map(
+                   fn($n) => '<a href="?action=nodes&node_name=' . htmlspecialchars($n, ENT_QUOTES, 'UTF-8') . '" class="monospaced">'
+                       . htmlspecialchars($n, ENT_QUOTES, 'UTF-8') . '</a>',
+                   $node_names))
+               . '</td></tr>' . "\n";
+    }
+
     $html .= '</table>' . "\n";
     $html .= '</div>' . "\n";
     $html .= '</div>' . "\n";
@@ -413,7 +441,7 @@ function _render_unusable_nodes_row(array $unusable_nodes): string {
             $details[] = number_format($node['mem'], 0, '.', ',') . ' MiB unusable memory';
 
         $name_e = htmlspecialchars($node['name'], ENT_QUOTES, 'UTF-8');
-        $items[] = '<li><a href="#node-' . $name_e . '" class="monospaced">' . $name_e . '</a>: '
+        $items[] = '<li><a href="?action=nodes&node_name=' . $name_e . '" class="monospaced">' . $name_e . '</a>: '
                  . implode(', ', $details) . ' (' . implode(', ', $node['reasons']) . ')</li>';
     }
 
@@ -736,10 +764,22 @@ function _render_user_breakdown(array $user_breakdown, int $cpu_total, int $mem_
     return $html;
 }
 
-function get_usage(array $data, array $user_breakdown = [], string $show_users_toggle = '') : string {
+/**
+ * Renders the card of a node.
+ * @param array $data Node data as returned by Client::get_node_info().
+ * @param array $user_breakdown Resources per user on this node, see _build_node_user_breakdown(); [] to hide them.
+ * @param string $show_users_toggle HTML of the button that shows/hides the users; '' for none.
+ * @param bool $detail_page Whether the card is shown on the node detail page: there, it only shows the usage, without
+ *                          the "Show/Hide more" button; the other details are shown in sections by get_node_page().
+ * @return string Rendered HTML.
+ */
+function get_usage(array $data, array $user_breakdown = [], string $show_users_toggle = '', bool $detail_page = FALSE) : string {
     $contents = '';
 
     $templateBuilder = new TemplateLoader("nodeinfo.html");
+    $templateBuilder->setParam("MORE_TOGGLE_CLASS", $detail_page ? ' d-none' : '');
+    $templateBuilder->setParam("MORE_CLASS", !$detail_page ? 'collapse' : (empty($user_breakdown) ? 'd-none' : ''));
+    $templateBuilder->setParam("DETAIL_ROWS_CLASS", $detail_page ? 'd-none' : '');
     $nodename_e = htmlspecialchars($data['node_name'], ENT_QUOTES, 'UTF-8');
     $templateBuilder->setParam("NODENAME", $nodename_e);
 
@@ -804,7 +844,6 @@ function get_usage(array $data, array $user_breakdown = [], string $show_users_t
     $templateBuilder->setParam("STATE_CLASS", $state_class);
 
     $templateBuilder->setParam("ARCHITECTURE", $data["architecture"] ?? '');
-    $templateBuilder->setParam("BOARDS", $data["boards"] ?? '');
 
     $feature_str = "";
     foreach ($data["features"] ?? [] as $feature){
@@ -818,21 +857,149 @@ function get_usage(array $data, array $user_breakdown = [], string $show_users_t
     }
     $templateBuilder->setParam("ACTIVE_FEATURES", $feature_str);
 
-    $templateBuilder->setParam("ADDRESS", $data["address"]);
     $templateBuilder->setParam("HOSTNAME", htmlspecialchars($data["hostname"], ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("OPERATING_SYSTEM", htmlspecialchars($data["operating_system"] ?? '', ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("OWNER", htmlspecialchars($data["owner"] ?? '', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("TRES", htmlspecialchars($data["tres"] ?? '', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("TRES_USED", htmlspecialchars($data["tres_used"] ?? '', ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("BOOT_TIME", $data["boot_time"] ?? '');
-    $templateBuilder->setParam("LAST_BUSY", $data["last_busy"] ?? '');
-    $escaped_partitions = array_map(fn($p) => htmlspecialchars($p, ENT_QUOTES, 'UTF-8'), $data["partitions"]);
-    $templateBuilder->setParam("PARTITIONS", count($escaped_partitions) > 0 ? '<li><span class="monospaced">' . implode('</span></li><li><span class="monospaced">', $escaped_partitions) . '</span></li>' : '');
+    $templateBuilder->setParam("PARTITIONS", implode('', array_map(
+        fn($p) => '<li><a href="?action=partitions&partition_name=' . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '" class="monospaced">'
+            . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '</a></li>',
+        // '?' means that the partitions are unknown (see Client::get_node_info()), so there is nothing to link
+        array_filter($data["partitions"], fn($p) => $p !== '?')
+    )));
     $templateBuilder->setParam("RESERVATION", htmlspecialchars($data["reservation"] ?? '', ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("SLURM_VERSION", $data["slurm_version"] ?? '');
     $templateBuilder->setParam("SHOW_USERS_TOGGLE", $show_users_toggle);
 
     $contents .= $templateBuilder->build();
 
+    return $contents;
+}
+
+/**
+ * Renders the table of all nodes, in the style of the job table.
+ * @param \client\Client $dao Client to query the data.
+ * @return string Rendered HTML.
+ * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
+ */
+function get_nodes_list(\client\Client $dao): string {
+    $nodes = array_map(fn($n) => $dao->get_node_info($n), $dao->getNodeList());
+    if (empty($nodes))
+        return '<p class="text-muted">There are no nodes.</p>';
+
+    // The GPU column is only shown if the cluster has GPUs
+    $has_gpus = array_sum(array_map(fn($n) => \utils\count_gpus($n['gres']), $nodes)) > 0;
+    $contents = '<div class="table-responsive tableFixHead"><table class="table" id="nodetable-table"><thead><tr>'
+        . '<th>Node</th><th>State</th><th>Partitions</th><th>CPUs</th><th>Memory</th>'
+        . ($has_gpus ? '<th>GPUs</th>' : '') . '<th>Reason</th><th>Reservation</th><th></th>'
+        . '</tr></thead><tbody>';
+    foreach ($nodes as $node) {
+        $name_e = htmlspecialchars($node['node_name'], ENT_QUOTES, 'UTF-8');
+        $contents .= '<tr>'
+            . '<td><a href="?action=nodes&node_name=' . $name_e . '" class="monospaced">' . $name_e . '</a></td>'
+            . '<td>' . htmlspecialchars(implode(', ', $node['state']), ENT_QUOTES, 'UTF-8') . '</td>'
+            . '<td>' . implode(', ', array_map(
+                fn($p) => '<a href="?action=partitions&partition_name=' . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '</a>',
+                // '?' means that the partitions are unknown (see Client::get_node_info())
+                array_filter($node['partitions'], fn($p) => $p !== '?'))) . '</td>'
+            . '<td>' . (int)$node['alloc_cpus'] . ' / ' . (int)$node['cpus'] . '</td>'
+            . '<td>' . number_format((int)$node['mem_alloc'], 0, '.', ',') . ' / ' . number_format((int)$node['mem_total'], 0, '.', ',') . ' MiB</td>'
+            . ($has_gpus ? '<td>' . \utils\count_gpus($node['gres_used']) . ' / ' . \utils\count_gpus($node['gres']) . '</td>' : '')
+            . '<td class="breakable">' . htmlspecialchars($node['reason'] ?? '', ENT_QUOTES, 'UTF-8') . '</td>'
+            . '<td>' . htmlspecialchars($node['reservation'], ENT_QUOTES, 'UTF-8') . '</td>'
+            . '<td><a href="?action=nodes&node_name=' . $name_e . '" class="btn btn-sm btn-outline-primary">Details</a></td>'
+            . '</tr>';
+    }
+    return $contents . '</tbody></table></div>';
+}
+
+/**
+ * Renders the detail page of a node: the node card and the running jobs on the node.
+ * @param \client\Client $dao Client to query the data.
+ * @param string $node_name Name of the node; must be one of Client::getNodeList().
+ * @return string Rendered HTML.
+ * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
+ */
+function get_node_page(\client\Client $dao, string $node_name): string {
+    $feature = config('feature_resources_per_user');
+    $can_show_users = ($feature === 'all') || ($feature === 'privileged' && \auth\current_user_is_privileged());
+
+    $node = $dao->get_node_info($node_name);
+    $contents  = '<a href="?action=nodes" class="btn btn-outline-secondary btn-sm mb-2">Back to nodes</a>';
+    $contents .= get_usage(
+        $node,
+        $can_show_users ? _build_node_user_breakdown($dao->get_running_jobs_summary(), $node_name) : [],
+        detail_page: TRUE
+    );
+
+    // Empty values are shown as empty cells
+    $text = fn(?string $value): string => htmlspecialchars($value ?? '', ENT_QUOTES, 'UTF-8');
+    $features = fn(array $list): string => implode(' ', array_map(fn($f) => '<span class="feature">' . htmlspecialchars($f, ENT_QUOTES, 'UTF-8') . '</span>', $list));
+
+    $contents .= _detail_section('State', array(
+        ['State', 'Current state flags of the node.', $text(implode(', ', $node['state']))],
+        ['Reason', 'Why the node is drained, down or failing, as given by the admin or by Slurm.', $text($node['reason'])],
+        ['Reason set by', 'User who set the reason.', $text($node['reason_set_by_user'])],
+        ['Reason set at', 'When the reason was set.', $text($node['reason_changed_at'])],
+        ['Resume after', 'When the node is resumed automatically.', $text($node['resume_after'])],
+        ['Reservation', 'Reservation the node currently belongs to.', $text($node['reservation'])],
+        ['Owner', 'User that exclusively owns the node, e.g. with --exclusive=user.', $text($node['owner'])],
+    ));
+    $contents .= _detail_section('Load', array(
+        ['CPU load', 'Load average of the node as reported by the operating system. It may differ from the allocated CPUs, e.g. if jobs use fewer CPUs than requested.',
+            $node['cpu_load'] !== NULL ? number_format($node['cpu_load'], 2) . ' on ' . (int)$node['cpus'] . ' CPUs' : '<i>unknown</i>'],
+        // The OS may report more free memory than RealMemory in slurm.conf, so it is not shown as a share of it
+        ['Free memory', 'Free memory as reported by the operating system. It may differ from the memory allocated to jobs and may even exceed the memory that Slurm uses (RealMemory).',
+            number_format((int)$node['mem_free'], 0, '.', ',') . ' MiB'],
+        ['Last busy', 'Last time the node had jobs running on it.', $text($node['last_busy'])],
+    ));
+    $contents .= _detail_section('Configuration', array(
+        ['Partitions', 'Partitions this node belongs to. A node can be a member of multiple partitions.', implode(', ', array_map(
+            fn($p) => '<a href="?action=partitions&partition_name=' . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '</a>',
+            // '?' means that the partitions are unknown (see Client::get_node_info())
+            array_filter($node['partitions'], fn($p) => $p !== '?'))) ?: '<i>unknown</i>'],
+        ['Features', 'Static features configured for this node in slurm.conf. Can be used in job constraints.', $features($node['features'] ?? [])],
+        ['Active features', 'Features that are currently active on the node.', $features($node['active_features'] ?? [])],
+        ['TRES', 'Trackable resources of the node.', '<span class="monospaced">' . $text($node['tres']) . '</span>'],
+        ['TRES used', 'Trackable resources currently allocated to jobs.', '<span class="monospaced">' . $text($node['tres_used']) . '</span>'],
+        ['Weight', 'Scheduling weight: nodes with a lower weight are allocated first.', $node['weight']],
+    ));
+    $contents .= _detail_section('System', array(
+        ['Hostname', 'Hostname of the node.', $text($node['hostname'])],
+        ['Address', 'Address under which slurmctld reaches the node.', $text($node['address'])],
+        ['Architecture', 'CPU architecture of the node.', $text($node['architecture'])],
+        ['Boards', 'Number of baseboards in the node.', (int)$node['boards']],
+        ['Operating system', 'Operating system and kernel of the node.', $text($node['operating_system'])],
+        ['Boot time', 'When the node was booted.', $text($node['boot_time']) . _format_uptime($node['boot_time'])],
+        ['Slurm version', 'Version of slurmd on the node.', $text($node['slurm_version'])],
+    ));
+
+    // Jobs that currently run on this node
+    $jobs = array_filter(
+        $dao->get_jobs(),
+        fn($job) => in_array('RUNNING', $job['job_state'], TRUE) && \utils\node_is_in_nodelist($node_name, $job['nodes'])
+    );
+    $contents .= '<h3>Running jobs</h3>';
+    if (empty($jobs)) {
+        $contents .= '<p class="text-muted">No jobs are running on this node.</p>';
+    } else {
+        $contents .= '<div class="table-responsive tableFixHead"><table class="table" id="nodejobs-table"><thead><tr>'
+            . '<th>ID</th><th>Name</th><th>Partition</th><th>User</th><th>State</th><th>Start time</th><th>Time limit</th><th>Nodelist</th><th></th>'
+            . '</tr></thead><tbody>';
+        foreach ($jobs as $job) {
+            $partition_e = htmlspecialchars($job['partition'], ENT_QUOTES, 'UTF-8');
+            $contents .= '<tr>'
+                . '<td>' . (int)$job['job_id'] . '</td>'
+                . '<td class="breakable">' . htmlspecialchars($job['job_name'], ENT_QUOTES, 'UTF-8') . '</td>'
+                . '<td><a href="?action=partitions&partition_name=' . $partition_e . '">' . $partition_e . '</a></td>'
+                . '<td>' . htmlspecialchars($job['user_name'], ENT_QUOTES, 'UTF-8') . '</td>'
+                . '<td>' . \utils\get_job_state_view($job) . '</td>'
+                . '<td>' . htmlspecialchars($job['time_start'], ENT_QUOTES, 'UTF-8') . '</td>'
+                . '<td>' . htmlspecialchars($job['time_limit'], ENT_QUOTES, 'UTF-8') . '</td>'
+                . '<td>' . htmlspecialchars($job['nodes'], ENT_QUOTES, 'UTF-8') . '</td>'
+                . '<td><a href="?action=job&job_id=' . (int)$job['job_id'] . '" class="btn btn-sm btn-outline-primary">Details</a></td>'
+                . '</tr>';
+        }
+        $contents .= '</tbody></table></div>';
+    }
     return $contents;
 }

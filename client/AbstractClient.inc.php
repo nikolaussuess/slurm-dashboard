@@ -225,6 +225,100 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
+    function get_partitions(): array {
+        # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions
+        $json = RequestFactory::newRequest()->request_json("partitions", 'slurm', static::api_version, 60);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurm/partitions: ");
+        if ( ! array_key_exists('partitions', $json) || (empty($json['partitions']) && ! empty($json['errors'])) ) {
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve partitions.",
+                TRUE,
+                "Response of GET /slurm/partitions does not contain a 'partitions' key or is empty with errors. "
+            );
+        }
+
+        # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/nodes
+        $nodes_json = RequestFactory::newRequest()->request_json("nodes", 'slurm', static::api_version, 60);
+        log_errors_and_warnings_in_slurmrestd_response($nodes_json, "GET /slurm/nodes: ");
+        if ( ! array_key_exists('nodes', $nodes_json) ) {
+            $this->_throw_RequestFailedException_on_error(
+                $nodes_json,
+                "Could not retrieve the node states.",
+                TRUE,
+                "Response of GET /slurm/nodes does not contain a 'nodes' key. "
+            );
+        }
+
+        // Number object {set, infinite, number} -> int, NULL if not set or infinite
+        $number = fn(?array $n): ?int => ($n['set'] ?? FALSE) && !($n['infinite'] ?? FALSE) ? (int)$n['number'] : NULL;
+        // Comma-separated list -> string[], [] if empty
+        $list = fn(?string $s): array => $s === NULL || $s === '' ? [] : explode(',', $s);
+
+        $partitions = [];
+        foreach ($json['partitions'] as $json_partition) {
+            $oversubscribe = $json_partition['maximums']['oversubscribe'] ?? [];
+            $partitions[] = array(
+                'name'                 => $json_partition['name'],
+                'state'                => $json_partition['partition']['state'] ?? [],
+                'nodes'                => $json_partition['nodes']['configured'] ?? '',
+                'node_count'           => (int)($json_partition['nodes']['total'] ?? 0),
+                'cpus'                 => (int)($json_partition['cpus']['total'] ?? 0),
+                'tres'                 => $json_partition['tres']['configured'] ?? '',
+                'allowed_accounts'     => $list($json_partition['accounts']['allowed'] ?? NULL),
+                'denied_accounts'      => $list($json_partition['accounts']['deny'] ?? NULL),
+                'allowed_groups'       => $list($json_partition['groups']['allowed'] ?? NULL),
+                'allowed_qos'          => $list($json_partition['qos']['allowed'] ?? NULL),
+                'denied_qos'           => $list($json_partition['qos']['deny'] ?? NULL),
+                'qos'                  => ($json_partition['qos']['assigned'] ?? '') !== '' ? $json_partition['qos']['assigned'] : NULL,
+                'alternate'            => ($json_partition['alternate'] ?? '') !== '' ? $json_partition['alternate'] : NULL,
+                'default_time'         => $number($json_partition['defaults']['time'] ?? NULL),
+                'max_time'             => $number($json_partition['maximums']['time'] ?? NULL),
+                'over_time_limit'      => $number($json_partition['maximums']['over_time_limit'] ?? NULL),
+                'grace_time'           => (int)($json_partition['grace_time'] ?? 0),
+                'min_nodes'            => (int)($json_partition['minimums']['nodes'] ?? 0),
+                'max_nodes'            => $number($json_partition['maximums']['nodes'] ?? NULL),
+                'max_cpus_per_node'    => $number($json_partition['maximums']['cpus_per_node'] ?? NULL),
+                // 'memory_per_cpu' is an internal encoding of both values, so the partition_* fields are used.
+                // 0 means not set (scontrol: UNLIMITED), i.e. the global value from slurm.conf applies.
+                'default_mem_per_cpu'  => $number($json_partition['defaults']['partition_memory_per_cpu'] ?? NULL) ?: NULL,
+                'default_mem_per_node' => $number($json_partition['defaults']['partition_memory_per_node'] ?? NULL) ?: NULL,
+                'max_mem_per_cpu'      => $number($json_partition['maximums']['partition_memory_per_cpu'] ?? NULL) ?: NULL,
+                'max_mem_per_node'     => $number($json_partition['maximums']['partition_memory_per_node'] ?? NULL) ?: NULL,
+                // Same notation as scontrol. Verified for v0.0.40 and v0.0.43: FORCE sets the flag 'force',
+                // EXCLUSIVE sets jobs to 0, NO sets jobs to 1.
+                'oversubscribe'        => in_array('force', $oversubscribe['flags'] ?? [], TRUE)
+                    ? 'FORCE:' . (int)($oversubscribe['jobs'] ?? 0)
+                    : match ((int)($oversubscribe['jobs'] ?? 1)) {
+                        0       => 'EXCLUSIVE',
+                        1       => 'NO',
+                        default => 'YES:' . (int)$oversubscribe['jobs'],
+                    },
+                'priority_tier'        => (int)($json_partition['priority']['tier'] ?? 0),
+                'priority_job_factor'  => (int)($json_partition['priority']['job_factor'] ?? 0),
+                'node_states'          => array_values(array_map(
+                    fn($n) => array(
+                        'name'   => $n['name'],
+                        'state'  => $n['state'] ?? [],
+                        'reason' => ($n['reason'] ?? '') !== '' ? $n['reason'] : NULL,
+                    ),
+                    array_filter($nodes_json['nodes'], fn($n) => in_array($json_partition['name'], $n['partitions'] ?? [], TRUE))
+                )),
+            );
+        }
+        return $partitions;
+    }
+
+    /** @inheritDoc */
+    function get_partition(string $partition_name): ?array {
+        foreach ($this->get_partitions() as $partition) {
+            if ($partition['name'] === $partition_name)
+                return $partition;
+        }
+        return NULL;
+    }
+
+    /** @inheritDoc */
     function get_partition_list(): array {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions
         $json = RequestFactory::newRequest()->request_json("partitions", 'slurm', static::api_version, 900);
@@ -466,6 +560,13 @@ abstract class AbstractClient implements Client {
             'partitions' => $this->_issue33_bugfix_get_partition_list_for_node($nodename, $json["nodes"][0]["partitions"] ?? array()),
             'reservation' => $json["nodes"][0]["reservation"] ??'',
             'slurm_version' => $json["nodes"][0]["version"] ?? '',
+            'reason' => ($json["nodes"][0]["reason"] ?? '') !== '' ? $json["nodes"][0]["reason"] : NULL,
+            'reason_set_by_user' => ($json["nodes"][0]["reason_set_by_user"] ?? '') !== '' ? $json["nodes"][0]["reason_set_by_user"] : NULL,
+            'reason_changed_at' => $this->_get_date_from_unix_if_defined($json["nodes"][0], "reason_changed_at", NULL),
+            'resume_after' => $this->_get_date_from_unix_if_defined($json["nodes"][0], "resume_after", NULL),
+            // slurmrestd reports the load multiplied by 100
+            'cpu_load' => isset($json["nodes"][0]["cpu_load"]) ? $json["nodes"][0]["cpu_load"] / 100 : NULL,
+            'weight' => (int)$json["nodes"][0]["weight"],
         );
     }
 

@@ -1,5 +1,5 @@
 <section class="card node-card mb-3">
-<div class="card-header"><h3 id="node-{{NODENAME}}">Node {{NODENAME}}</h3></div>
+<div class="card-header"><h3 id="node-{{NODENAME}}">Node <a href="?action=nodes&amp;node_name={{NODENAME}}">{{NODENAME}}</a></h3></div>
 <div class="card-body">
 <div class="table-responsive">
     <table class="nodeinfo table table-borderless">
@@ -111,7 +111,7 @@
     </table>
 </div>
 
-<div class="d-flex gap-2 align-items-center">
+<div class="d-flex gap-2 align-items-center{{MORE_TOGGLE_CLASS}}">
     <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#collapse{{NODENAME}},#collapseToggle{{NODENAME}}" aria-expanded="false" aria-controls="collapse{{NODENAME}}">
         Show/Hide more
     </button>
@@ -120,12 +120,12 @@
     </div>
 </div>
 
-<div class="collapse" id="collapse{{NODENAME}}">
+<div class="{{MORE_CLASS}}" id="collapse{{NODENAME}}">
     <div class="card card-body mt-2">
         <div class="table-responsive">
             <table class="nodeinfo table">
                 {{USER_RESOURCE_BREAKDOWN}}
-
+                <tbody class="{{DETAIL_ROWS_CLASS}}">
                 <tr>
                     <td colspan="2"><strong>Scheduling</strong></td>
                 </tr>
@@ -211,19 +211,6 @@
                     </td>
                     <td>{{RESERVATION}}</td>
                 </tr>
-                <tr>
-                    <td>
-                        <button type="button"
-                                class="btn p-0 text-start info-btn"
-                                data-bs-toggle="tooltip"
-                                data-bs-trigger="click focus"
-                                data-bs-placement="top"
-                                title="If the node has been scheduled exclusively, this field is set to the UID of the user whose job(s) occupy the node">
-                            <i class="info-icon" title="Click here for more information">&#9432;</i>Owner:
-                        </button>
-                    </td>
-                    <td>{{OWNER}}</td>
-                </tr>
 
                 <tr>
                     <td colspan="2"><strong>Hardware</strong></td>
@@ -248,37 +235,11 @@
                                 data-bs-toggle="tooltip"
                                 data-bs-trigger="click focus"
                                 data-bs-placement="top"
-                                title="Network address used by SLURM to communicate with this node. May differ from the hostname if NodeAddr is set in slurm.conf.">
-                            <i class="info-icon" title="Click here for more information">&#9432;</i>Address:
-                        </button>
-                    </td>
-                    <td><span class="feature">{{ADDRESS}}</span></td>
-                </tr>
-                <tr>
-                    <td>
-                        <button type="button"
-                                class="btn p-0 text-start info-btn"
-                                data-bs-toggle="tooltip"
-                                data-bs-trigger="click focus"
-                                data-bs-placement="top"
                                 title="CPU architecture of the node (e.g. x86_64, aarch64).">
                             <i class="info-icon" title="Click here for more information">&#9432;</i>Architecture:
                         </button>
                     </td>
                     <td>{{ARCHITECTURE}}</td>
-                </tr>
-                <tr>
-                    <td>
-                        <button type="button"
-                                class="btn p-0 text-start info-btn"
-                                data-bs-toggle="tooltip"
-                                data-bs-trigger="click focus"
-                                data-bs-placement="top"
-                                title="Number of physical boards in the node.">
-                            <i class="info-icon" title="Click here for more information">&#9432;</i>Boards:
-                        </button>
-                    </td>
-                    <td>{{BOARDS}}</td>
                 </tr>
                 <tr>
                     <td>
@@ -293,49 +254,7 @@
                     </td>
                     <td><span class="feature">{{OPERATING_SYSTEM}}</span></td>
                 </tr>
-
-                <tr>
-                    <td colspan="2"><strong>Misc</strong></td>
-                </tr>
-                <tr>
-                    <td>
-                        <button type="button"
-                                class="btn p-0 text-start info-btn"
-                                data-bs-toggle="tooltip"
-                                data-bs-trigger="click focus"
-                                data-bs-placement="top"
-                                title="Timestamp when the node was last booted.">
-                            <i class="info-icon" title="Click here for more information">&#9432;</i>Boot time:
-                        </button>
-                    </td>
-                    <td>{{BOOT_TIME}}</td>
-                </tr>
-                <tr>
-                    <td>
-                        <button type="button"
-                                class="btn p-0 text-start info-btn"
-                                data-bs-toggle="tooltip"
-                                data-bs-trigger="click focus"
-                                data-bs-placement="top"
-                                title="Timestamp when this node last had running jobs. Useful for identifying idle nodes.">
-                            <i class="info-icon" title="Click here for more information">&#9432;</i>Last busy:
-                        </button>
-                    </td>
-                    <td>{{LAST_BUSY}}</td>
-                </tr>
-                <tr>
-                    <td>
-                        <button type="button"
-                                class="btn p-0 text-start info-btn"
-                                data-bs-toggle="tooltip"
-                                data-bs-trigger="click focus"
-                                data-bs-placement="top"
-                                title="Version of the SLURM daemon (slurmd) running on this node.">
-                            <i class="info-icon" title="Click here for more information">&#9432;</i>SLURM version:
-                        </button>
-                    </td>
-                    <td>{{SLURM_VERSION}}</td>
-                </tr>
+                </tbody>
             </table>
         </div>
     </div>

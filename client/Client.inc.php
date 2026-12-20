@@ -75,6 +75,57 @@ interface Client{
     function get_account_list(): array;
 
     /**
+     * Returns all partitions with their configuration and the live states of their nodes.
+     * @return array List of partitions, each in the format described in get_partition().
+     * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
+     */
+    function get_partitions(): array;
+
+    /**
+     * Returns the configuration of a partition and the live states of its nodes.
+     * Only values set for the partition itself are returned. If a value is NULL, the global value from
+     * slurm.conf applies (e.g. DefMemPerNode), which slurmrestd does not provide.
+     * @param string $partition_name Name of the partition.
+     * @return ?array NULL if the partition does not exist, an associative array otherwise:
+     * <pre>
+     * array(
+     * 'name'                 => $json_partition['name'],
+     * 'state'                => $json_partition['partition']['state'], // e.g. ['UP']
+     * 'nodes'                => $json_partition['nodes']['configured'], // host list, e.g. "node[01-04]"
+     * 'node_count'           => int,
+     * 'cpus'                 => int,
+     * 'tres'                 => $json_partition['tres']['configured'], // e.g. "cpu=4,mem=7940M,node=1,billing=4"
+     * 'allowed_accounts'     => string[], // [] = all accounts
+     * 'denied_accounts'      => string[],
+     * 'allowed_groups'       => string[], // [] = all groups
+     * 'allowed_qos'          => string[], // [] = all QOS
+     * 'denied_qos'           => string[],
+     * 'qos'                  => ?string,  // partition QOS
+     * 'alternate'            => ?string,
+     * 'default_time'         => ?int,     // minutes; NULL = not set
+     * 'max_time'             => ?int,     // minutes; NULL = unlimited
+     * 'over_time_limit'      => ?int,     // minutes; NULL = not set
+     * 'grace_time'           => int,      // seconds
+     * 'min_nodes'            => int,
+     * 'max_nodes'            => ?int,     // NULL = unlimited
+     * 'max_cpus_per_node'    => ?int,     // NULL = unlimited
+     * 'default_mem_per_cpu'  => ?int,     // MiB; NULL = not set
+     * 'default_mem_per_node' => ?int,     // MiB; NULL = not set
+     * 'max_mem_per_cpu'      => ?int,     // MiB; NULL = not set
+     * 'max_mem_per_node'     => ?int,     // MiB; NULL = not set
+     * 'oversubscribe'        => string,   // as shown by scontrol: 'NO', 'YES:4', 'FORCE:4' or 'EXCLUSIVE'
+     * 'priority_tier'        => int,
+     * 'priority_job_factor'  => int,
+     * 'node_states'          => array(
+     *     array('name' => string, 'state' => string[], 'reason' => ?string), ...
+     * ),
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
+     */
+    function get_partition(string $partition_name): ?array;
+
+    /**
      * Query the partition list as a list of strings.
      * @return array List of strings with the partition names.
      * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
@@ -226,6 +277,12 @@ interface Client{
      * 'partitions' => (list of partition names, taken from GET /nodes, see [ISSUE 33]; array('?') if unavailable),
      * 'reservation' => $json["nodes"][0]["reservation"] ??'',
      * 'slurm_version' => $json["nodes"][0]["version"] ?? '',
+     * 'reason' => (?string, reason of the state, e.g. why the node is drained; NULL if none),
+     * 'reason_set_by_user' => (?string, user who set the reason; NULL if none),
+     * 'reason_changed_at' => (?string, Y-m-d H:i:s, when the reason was set; NULL if not set),
+     * 'resume_after' => (?string, Y-m-d H:i:s, when the node is resumed automatically; NULL if not set),
+     * 'cpu_load' => (?float, CPU load of the node as reported by the OS, e.g. 0.66; NULL if unknown),
+     * 'weight' => (int, scheduling weight; nodes with a lower weight are allocated first),
      *  );
      * </pre>
      * @throws \exceptions\RequestFailedException If slurmctld is down, the node is unknown, or the response is malformed.

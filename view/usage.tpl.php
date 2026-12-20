@@ -901,7 +901,7 @@ function get_nodes_list(\client\Client $dao): string {
                 // '?' means that the partitions are unknown (see Client::get_node_info())
                 array_filter($node['partitions'], fn($p) => $p !== '?'))) . '</td>'
             . '<td>' . (int)$node['alloc_cpus'] . ' / ' . (int)$node['cpus'] . '</td>'
-            . '<td>' . number_format((int)$node['mem_alloc'], 0, '.', ',') . ' / ' . number_format((int)$node['mem_total'], 0, '.', ',') . ' MiB</td>'
+            . '<td>' . number_format((int)$node['mem_alloc'] / 1024, 1, '.', ',') . ' / ' . number_format((int)$node['mem_total'] / 1024, 1, '.', ',') . ' GiB</td>'
             . '<td><span data-bs-toggle="tooltip" data-bs-html="true" title="' . _node_gres_tooltip($node) . '">'
                 . \utils\count_gpus($node['gres_used']) . ' / ' . \utils\count_gpus($node['gres']) . '</span></td>'
             . '<td><a href="?action=nodes&node_name=' . $name_e . '" class="btn btn-sm btn-outline-primary">Details</a></td>'

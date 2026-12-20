@@ -47,6 +47,15 @@ function _partition_name_list(array $names, string $empty_text, ?\Closure $rende
 }
 
 /**
+ * Renders items as a bulleted list for a table cell.
+ * @param string[] $items_html Items as escaped HTML.
+ * @return string Escaped HTML.
+ */
+function _partition_bullet_list(array $items_html): string {
+    return '<ul>' . implode('', array_map(fn($i) => '<li>' . $i . '</li>', $items_html)) . '</ul>';
+}
+
+/**
  * Renders a label cell with an info tooltip, like the job detail page.
  * @param string $label Label text (plain text).
  * @param string $tooltip Explanation shown in the tooltip (plain text).
@@ -87,6 +96,7 @@ function get_partitions_list(array $partitions): string {
     <table class="table" id="partitiontable-table">
         <thead>
             <tr>
+                <th class="text-end">Tier</th>
                 <th>Partition</th>
                 <th>State</th>
                 <th>Nodes</th>
@@ -104,16 +114,20 @@ EOF;
     foreach ($partitions as $partition) {
         $name_e = htmlspecialchars($partition['name'], ENT_QUOTES, 'UTF-8');
         $contents .= '<tr>'
+            . '<td class="text-end">' . $partition['priority_tier'] . '</td>'
             . '<td><a href="?action=partitions&partition_name=' . $name_e . '">' . $name_e . '</a></td>'
             . '<td>' . htmlspecialchars(implode(', ', $partition['state']), ENT_QUOTES, 'UTF-8') . '</td>'
             . '<td class="breakable">' . (empty($partition['node_states']) ? '<i>none</i>'
-                : implode(', ', array_map(fn($n) => _partition_node_link($n['name']), array_slice($partition['node_states'], 0, $max_nodes_shown)))
-                  . (count($partition['node_states']) > $max_nodes_shown
-                      ? ', <a href="?action=partitions&partition_name=' . $name_e . '">… (' . count($partition['node_states']) . ' in total)</a>' : ''))
+                : _partition_bullet_list(array_merge(
+                    array_map(fn($n) => _partition_node_link($n['name']), array_slice($partition['node_states'], 0, $max_nodes_shown)),
+                    count($partition['node_states']) > $max_nodes_shown
+                        ? ['<a href="?action=partitions&partition_name=' . $name_e . '">… (' . count($partition['node_states']) . ' in total)</a>'] : []
+                )))
             . '</td>'
             . '<td>' . $partition['cpus'] . '</td>'
             . '<td>' . _partition_node_state_summary($partition['node_states']) . '</td>'
-            . '<td>' . _partition_name_list($partition['allowed_accounts'], 'all', link_account(...)) . '</td>'
+            . '<td>' . (empty($partition['allowed_accounts']) ? '<i>all</i>'
+                : _partition_bullet_list(array_map(fn($a) => '<code>' . link_account($a) . '</code>', $partition['allowed_accounts']))) . '</td>'
             . '<td>' . ($partition['max_time'] !== NULL ? _partition_minutes($partition['max_time']) : '<i>unlimited</i>') . '</td>'
             . '<td><a href="?action=partitions&partition_name=' . $name_e . '" class="btn btn-sm btn-outline-primary">Details</a></td>'
             . '</tr>';

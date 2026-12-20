@@ -1,0 +1,112 @@
+<p class="text-muted">Reserves resources for specific users or accounts during a time window. Jobs use the reservation with <kbd>--reservation=&lt;name&gt;</kbd>.</p>
+
+<form class="reservation-form" method="post" action="?action=add-reservation&do=create">
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">General</div>
+        <div class="card-body row g-3">
+            <div class="col-md-6">
+                <label for="name" class="form-label">Name <span class="text-danger">*</span></label>
+                <input type="text" class="form-control" id="name" name="name" maxlength="64"
+                       pattern="[A-Za-z0-9_.\-]+" required placeholder="e.g. maintenance_2026_01" value="{{NAME}}">
+                <div class="form-text">Must not exist yet. Letters, digits, <kbd>_</kbd>, <kbd>.</kbd> and <kbd>-</kbd>.</div>
+            </div>
+            <div class="col-md-6">
+                <label for="comment" class="form-label">Comment</label>
+                <input type="text" class="form-control" id="comment" name="comment" placeholder="Optional note" value="{{COMMENT}}">
+                <div class="form-text">Only visible via <kbd>scontrol show reservation</kbd>, since slurmrestd does not return it.</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">Time window</div>
+        <div class="card-body row g-3 reservation-end">
+            <div class="col-md-4">
+                <label for="start_time" class="form-label">Start <span class="text-danger">*</span></label>
+                <input type="datetime-local" class="form-control" id="start_time" name="start_time" required value="{{START_TIME}}">
+            </div>
+            <div class="col-md-4">
+                <span class="form-label d-block">Ends</span>
+                <div class="btn-group w-100" role="group" aria-label="Specify the end as">
+                    <input type="radio" class="btn-check" name="end_mode" id="end_mode_end_time" value="end_time"{{END_MODE_END_TIME}}>
+                    <label class="btn btn-outline-secondary" for="end_mode_end_time">at end time</label>
+                    <input type="radio" class="btn-check" name="end_mode" id="end_mode_duration" value="duration"{{END_MODE_DURATION}}>
+                    <label class="btn btn-outline-secondary" for="end_mode_duration">after duration</label>
+                </div>
+            </div>
+            <div class="col-md-4 reservation-end-time">
+                <label for="end_time" class="form-label">End time</label>
+                <input type="datetime-local" class="form-control" id="end_time" name="end_time" value="{{END_TIME}}">
+            </div>
+            <div class="col-md-4 reservation-duration">
+                <label for="duration" class="form-label">Duration</label>
+                <input type="text" class="form-control font-monospace" id="duration" name="duration"
+                       placeholder="e.g. 1-12:00 or infinite" value="{{DURATION}}">
+                <div class="form-text">Format: <kbd>D-HH:MM</kbd> or <kbd>infinite</kbd>.</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">Resources</div>
+        <div class="card-body row g-3">
+            <div class="col-md-4">
+                <label for="node_list" class="form-label">Nodes</label>
+                <input type="text" class="form-control font-monospace" id="node_list" name="node_list"
+                       placeholder="e.g. node[01-04] or ALL" value="{{NODE_LIST}}">
+            </div>
+            <div class="col-md-4">
+                <label for="node_count" class="form-label">Node count</label>
+                <input type="number" min="1" class="form-control" id="node_count" name="node_count" value="{{NODE_COUNT}}">
+            </div>
+            <div class="col-md-4">
+                <label for="partition" class="form-label">Partition</label>
+                <select class="form-select" id="partition" name="partition">
+                    {{PARTITION_SELECTS}}
+                </select>
+            </div>
+            <div class="col-12 form-text mt-1">Specify a node list, a node count or both. Without a node list, Slurm selects the nodes from the partition.</div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">Access</div>
+        <div class="card-body row g-3">
+            <div class="col-md-6">
+                <label for="users" class="form-label">Users</label>
+                <select class="form-control multiselect-search" name="users[]" id="users" multiple>
+                    {{USER_SELECTS}}
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label for="accounts" class="form-label">Accounts</label>
+                <select class="form-control multiselect-search" name="accounts[]" id="accounts" multiple>
+                    {{ACCOUNT_SELECTS}}
+                </select>
+            </div>
+            <div class="col-12 form-text mt-1">Select at least one user or account that may use the reservation.</div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">Flags</div>
+        <div class="card-body">
+            <div class="row g-3">
+                {{FLAG_GROUPS}}
+            </div>
+            <h3 class="h6 text-muted text-uppercase small mt-3 mb-2">Repetition</h3>
+            <div class="d-flex flex-wrap gap-1" role="group" aria-label="Repeat the reservation">
+                {{REPEAT_OPTIONS}}
+            </div>
+            <div class="form-text">Repeats the reservation with the same duration, e.g. every day at the start time.</div>
+        </div>
+    </div>
+
+    <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary">Create reservation</button>
+        <a href="?action=reservations" class="btn btn-secondary">Cancel</a>
+    </div>
+
+</form>

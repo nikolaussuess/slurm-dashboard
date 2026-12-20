@@ -1,0 +1,54 @@
+<form class="reservation-form" method="post" action="?action=edit-reservation&name={{NAME_URL}}&do=update">
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">Reservation <span class="monospaced">{{NAME}}</span></div>
+        <div class="card-body">
+            <dl class="row mb-0">
+                <dt class="col-sm-3">Start</dt>
+                <dd class="col-sm-9">{{START_TIME}}</dd>
+                <dt class="col-sm-3">Current end</dt>
+                <dd class="col-sm-9">{{CURRENT_END_TIME}} <span class="text-muted">(duration <span class="monospaced">{{CURRENT_DURATION}}</span>)</span></dd>
+                <dt class="col-sm-3">Nodes</dt>
+                <dd class="col-sm-9"><span class="monospaced">{{NODE_LIST}}</span></dd>
+                <dt class="col-sm-3">Flags</dt>
+                <dd class="col-sm-9 mb-0">{{FLAGS}}</dd>
+            </dl>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header fw-semibold">New time window</div>
+        <div class="card-body row g-3 reservation-end">
+            <div class="col-md-4">
+                {{START_FIELD}}
+            </div>
+            <div class="col-md-4">
+                <span class="form-label d-block">Ends</span>
+                <div class="btn-group w-100" role="group" aria-label="Specify the end as">
+                    <input type="radio" class="btn-check" name="end_mode" id="end_mode_end_time" value="end_time"{{END_MODE_END_TIME}}>
+                    <label class="btn btn-outline-secondary" for="end_mode_end_time">at end time</label>
+                    <input type="radio" class="btn-check" name="end_mode" id="end_mode_duration" value="duration"{{END_MODE_DURATION}}>
+                    <label class="btn btn-outline-secondary" for="end_mode_duration">after duration</label>
+                </div>
+            </div>
+            <div class="col-md-4 reservation-end-time">
+                <label for="end_time" class="form-label">End time</label>
+                <input type="datetime-local" class="form-control" id="end_time" name="end_time" value="{{END_TIME}}">
+            </div>
+            <div class="col-md-4 reservation-duration">
+                <label for="duration" class="form-label">Duration (from start)</label>
+                <input type="text" class="form-control font-monospace" id="duration" name="duration"
+                       placeholder="e.g. 1-12:00 or infinite" value="{{DURATION}}">
+                <div class="form-text">Format: <kbd>D-HH:MM</kbd> or <kbd>infinite</kbd>.</div>
+            </div>
+            <div class="col-12 form-text mt-1">The end is set as shown: a fixed end time stays when the start moves, a duration moves the end along. All other settings of the reservation stay unchanged.</div>
+        </div>
+    </div>
+
+    <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary">Save time window</button>
+        <a href="?action=reservations" class="btn btn-secondary">Cancel</a>
+    </div>
+
+</form>

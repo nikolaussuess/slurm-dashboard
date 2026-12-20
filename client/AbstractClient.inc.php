@@ -473,7 +473,7 @@ abstract class AbstractClient implements Client {
      * Fetches the raw reservations array from slurmrestd.
      * @return array Raw slurmrestd response
      */
-    private function get_reservations() : array {
+    private function _get_reservations_raw() : array {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.40/reservations
         $json = RequestFactory::newRequest()->request_json("reservations", 'slurm', static::api_version);
         log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurm/reservations: ");
@@ -482,7 +482,7 @@ abstract class AbstractClient implements Client {
 
     /** @inheritDoc */
     function get_maintenances() : array {
-        $raw_array = $this->get_reservations();
+        $raw_array = $this->_get_reservations_raw();
 
         // We silently ignore an error here and just log.
         if($raw_array == NULL || ! isset($raw_array['reservations']) ) {
@@ -492,6 +492,77 @@ abstract class AbstractClient implements Client {
         return array_filter($raw_array['reservations'], function ($res){
             return isset($res['flags']) && in_array("MAINT", $res['flags']);
         });
+    }
+
+    /** @inheritDoc */
+    function get_reservations() : array {
+        $json = $this->_get_reservations_raw();
+        if( ! array_key_exists('reservations', $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve reservation list.",
+                TRUE,
+                "Response of GET /reservations does not contain a 'reservations' key. "
+            );
+        }
+        // slurmrestd returns an empty list with errors if slurmctld is down.
+        if( empty($json['reservations']) ){
+            $this->_throw_RequestFailedException_on_error($json, "Could not retrieve reservation list.");
+        }
+
+        $reservations = [];
+        foreach($json['reservations'] as $res){
+            $reservations[] = array(
+                'name'       => $res['name'] ?? '',
+                'node_list'  => $res['node_list'] ?? '',
+                'node_count' => $this->_get_int_or_number_object($res['node_count'] ?? NULL),
+                'core_count' => $this->_get_int_or_number_object($res['core_count'] ?? NULL),
+                'partition'  => $res['partition'] ?? '',
+                'users'      => $res['users'] ?? '',
+                'accounts'   => $res['accounts'] ?? '',
+                'groups'     => $res['groups'] ?? '',
+                'flags'      => $res['flags'] ?? array(),
+                'features'   => $res['features'] ?? '',
+                'licenses'   => $res['licenses'] ?? '',
+                'tres'       => $res['tres'] ?? '',
+                'start_time' => $this->_get_date_from_unix_if_defined($res, 'start_time', '?'),
+                'end_time'   => $this->_get_date_from_unix_if_defined($res, 'end_time', '?'),
+                'start_ts'   => !empty($res['start_time']['set']) ? (int)$res['start_time']['number'] : NULL,
+                'end_ts'     => !empty($res['end_time']['set']) ? (int)$res['end_time']['number'] : NULL,
+            );
+        }
+
+        usort($reservations, fn($a, $b) => ($a['start_ts'] ?? 0) <=> ($b['start_ts'] ?? 0));
+        return $reservations;
+    }
+
+    /** @inheritDoc */
+    function supports_reservation_management() : bool {
+        return FALSE;
+    }
+
+    /** @inheritDoc */
+    function create_reservation(array $reservation) : bool {
+        throw new RequestFailedException(
+            "Creating reservations is not supported by the REST API version " . static::api_version . ".",
+            "create_reservation() called for " . static::api_version
+        );
+    }
+
+    /** @inheritDoc */
+    function update_reservation(string $name, array $changes) : bool {
+        throw new RequestFailedException(
+            "Modifying reservations is not supported by the REST API version " . static::api_version . ".",
+            "update_reservation() called for " . static::api_version
+        );
+    }
+
+    /** @inheritDoc */
+    function delete_reservation(string $name) : bool {
+        throw new RequestFailedException(
+            "Deleting reservations is not supported by the REST API version " . static::api_version . ".",
+            "delete_reservation() called for " . static::api_version
+        );
     }
 
     /** @inheritDoc */
@@ -652,6 +723,17 @@ abstract class AbstractClient implements Client {
             return (string)$arr['number'];
         else
             return $default;
+    }
+
+    /**
+     * Reads a count that slurmrestd reports either as a plain integer or as a number object.
+     * @param mixed $value Plain integer or slurmrestd number object with 'set' and 'number' keys
+     * @return ?int The count, or NULL if absent or not set
+     */
+    protected function _get_int_or_number_object(mixed $value) : ?int {
+        if(is_array($value))
+            return !empty($value['set']) ? (int)$value['number'] : NULL;
+        return is_numeric($value) ? (int)$value : NULL;
     }
 
     /**

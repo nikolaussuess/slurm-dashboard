@@ -241,6 +241,85 @@ interface Client{
     function get_maintenances() : array;
 
     /**
+     * List of all advanced reservations, ordered by start time.
+     * @return array Array of reservations of the form:
+     * <pre>
+     * array(
+     *     'name'       => string,
+     *     'node_list'  => string,
+     *     'node_count' => ?int,
+     *     'core_count' => ?int,
+     *     'partition'  => string,
+     *     'users'      => string (comma-separated),
+     *     'accounts'   => string (comma-separated),
+     *     'groups'     => string (comma-separated),
+     *     'flags'      => array of strings,
+     *     'features'   => string,
+     *     'licenses'   => string,
+     *     'tres'       => string,
+     *     'start_time' => string (Y-m-d H:i:s or '?'),
+     *     'end_time'   => string (Y-m-d H:i:s or '?'),
+     *     'start_ts'   => ?int (Unix timestamp),
+     *     'end_ts'     => ?int (Unix timestamp),
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
+     */
+    function get_reservations() : array;
+
+    /**
+     * Checks whether the REST API version of this client can create, modify and delete reservations.
+     * @return bool TRUE if create_reservation(), update_reservation() and delete_reservation() are supported, FALSE otherwise.
+     */
+    function supports_reservation_management() : bool;
+
+    /**
+     * Create a new advanced reservation.
+     * @param array $reservation Reservation data of the form:
+     * <pre>
+     * array(
+     *     'name'       => string (must not exist yet, since slurmrestd would modify the existing reservation),
+     *     'start_time' => int (Unix timestamp),
+     *     'end_time'   => ?int (Unix timestamp; either end_time or duration is required),
+     *     'duration'   => ?array (slurmrestd number object in minutes, see \utils\slurmTimeLimitFromString()),
+     *     'node_list'  => ?string (either node_list or node_count is required),
+     *     'node_count' => ?int,
+     *     'partition'  => ?string,
+     *     'users'      => array of strings (users or accounts must not be empty),
+     *     'accounts'   => array of strings,
+     *     'flags'      => array of strings,
+     *     'comment'    => ?string,
+     * );
+     * </pre>
+     * @return bool TRUE if the reservation was created, FALSE otherwise.
+     * @throws \exceptions\ValidationException If the reservation data is invalid.
+     * @throws \exceptions\RequestFailedException If the API version does not support it or the request fails.
+     */
+    function create_reservation(array $reservation) : bool;
+
+    /**
+     * Change the time window of an existing reservation, e.g. to extend it. All other settings stay unchanged.
+     * @param string $name Name of the reservation.
+     * @param array $changes At most one of the keys
+     *     'end_time' (int, Unix timestamp) or
+     *     'duration' (slurmrestd number object in minutes, see \utils\slurmTimeLimitFromString()),
+     *     and optionally 'start_time' (int, Unix timestamp; only possible before the reservation starts).
+     *     If only the start time is given, Slurm keeps the duration and moves the end.
+     * @return bool TRUE if the reservation was updated, FALSE otherwise (e.g. if it does not exist).
+     * @throws \exceptions\ValidationException If the changes are invalid.
+     * @throws \exceptions\RequestFailedException If the API version does not support it or the request fails.
+     */
+    function update_reservation(string $name, array $changes) : bool;
+
+    /**
+     * Delete a reservation.
+     * @param string $name Name of the reservation.
+     * @return bool TRUE if the reservation was deleted, FALSE otherwise (errors are shown via addError()).
+     * @throws \exceptions\RequestFailedException If the API version does not support it or the request fails.
+     */
+    function delete_reservation(string $name) : bool;
+
+    /**
      * Get fairshare information, optionally filtered to a specific user.
      * @param string|null $user_name Username to filter for, or NULL for all users.
      * @return array Array of fairshare entries.

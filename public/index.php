@@ -286,8 +286,8 @@ if( isset($_SESSION['USER']) ){
 
                 try {
                     $suggestions = (new \auth\LDAP())->search_usernames($query, $dao->get_users_list(), 15);
-                } catch (\exceptions\AuthenticationError | \exceptions\RequestFailedException $e) {
-                    // LDAP or slurmrestd unavailable: answer with JSON instead of the HTML error page
+                } catch (\exceptions\AuthenticationError | \exceptions\ConfigurationError | \exceptions\RequestFailedException $e) {
+                    // LDAP or slurmrestd unavailable, or invalid LDAP_USER_FILTER: answer with JSON instead of the HTML error page
                     http_response_code(503);
                     log_msg("Username suggestions failed: " . $e->getMessage(), LOG_WARNING, LOG_MODE_PHP);
                     $suggestions = [];

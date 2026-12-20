@@ -141,6 +141,14 @@ $config = [
      */
     'LDAP_ADMIN_PASSWORD' => cfg_env('LDAP_ADMIN_PASSWORD'),
 
+    /**
+     * Additional LDAP filter that every user must match, e.g. '(objectClass=posixAccount)' or
+     * '(memberOf=cn=cluster-users,ou=groups,dc=example,dc=com)'. It is combined with AND and applies to
+     * the login, the LDAP data shown for users and the username suggestions of the add-user form.
+     * Optional; leave empty to accept all users with a uid in LDAP_BASE.
+     */
+    'LDAP_USER_FILTER' => cfg_env('LDAP_USER_FILTER', ''),
+
     // ------------------------------------------------------------------
     // SSH CONFIGURATION (LOCAL AUTHENTICATION)
     // ------------------------------------------------------------------

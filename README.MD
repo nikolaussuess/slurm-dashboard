@@ -179,6 +179,9 @@ However, any slurm version `>= 23.11.x` should work. If you encounter any issues
     SetEnv LDAP_BASE           "cn=users,dc=i,dc=example,dc=com"
     SetEnv LDAP_ADMIN_USER     "ldapadmin"
     SetEnv LDAP_ADMIN_PASSWORD "password"
+    # Optional: only users matching this filter can log in and are suggested in the add-user form.
+    # Leave empty (or omit) to allow all users in LDAP_BASE.
+    # SetEnv LDAP_USER_FILTER    "(memberOf=cn=cluster-users,ou=groups,dc=example,dc=com)"
 
     # OPTIONAL SSH/LOCAL AUTHENTICATION PARAMETERS
     # Required for local (SSH) authentication. Both php-ssh2 must be installed AND SSH_SERVER_URL must be set.

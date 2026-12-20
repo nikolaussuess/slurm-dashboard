@@ -4,9 +4,11 @@ namespace auth {
 
     require_once __DIR__ . "/auth.inc.php";
     require_once __DIR__ . "/../exceptions/AuthenticationError.php";
+    require_once __DIR__ . "/../exceptions/ConfigurationError.inc.php";
     require_once __DIR__ . "/../cache/CacheWrapper.inc.php";
 
     use exceptions\AuthenticationError;
+    use exceptions\ConfigurationError;
 
     /**
      * Authentication via LDAP.
@@ -53,9 +55,43 @@ namespace auth {
         }
 
         /**
+         * Combines a search filter with the configured LDAP_USER_FILTER (AND), so that only users matching
+         * it are found.
+         * @param string $filter Search filter, e.g. "(uid=johndoe)"
+         * @throws ConfigurationError If LDAP_USER_FILTER is not a parenthesized filter with balanced parentheses
+         * @return string The combined filter, or $filter unchanged if LDAP_USER_FILTER is empty
+         */
+        private static function with_user_filter(string $filter): string {
+            $user_filter = trim(config('LDAP_USER_FILTER'));
+            if ($user_filter === '')
+                return $filter;
+
+            // Literal parentheses in values are escaped as \28 and \29, so every ( and ) is structural.
+            $depth = 0;
+            $balanced = str_starts_with($user_filter, '(') && str_ends_with($user_filter, ')');
+            foreach (str_split($user_filter) as $char) {
+                if ($char === '(')
+                    $depth++;
+                elseif ($char === ')')
+                    $depth--;
+                if ($depth < 0)
+                    $balanced = FALSE;
+            }
+            if (!$balanced || $depth !== 0) {
+                throw new ConfigurationError(
+                    "Invalid LDAP user filter.",
+                    "LDAP_USER_FILTER must be enclosed in parentheses and have balanced parentheses, got: " . $user_filter,
+                    "Wrong configuration: <kbd>LDAP_USER_FILTER</kbd> is invalid."
+                );
+            }
+            return "(&$user_filter$filter)";
+        }
+
+        /**
          * @param string $username Username to be checked
          * @param string $password Password
          * @throws AuthenticationError in case of an (internal) LDAP error
+         * @throws ConfigurationError If LDAP_USER_FILTER is invalid
          * @return bool TRUE if authentication was successful, FALSE otherwise
          */
         public static function login(string $username, string $password): bool {
@@ -87,7 +123,7 @@ namespace auth {
             if (@ldap_bind($ldapConn, $ldap_dn, $ldap_password)) {
                 // Search for the user
                 $escaped_username = ldap_escape($username, '', LDAP_ESCAPE_FILTER);
-                $filter = "(uid=$escaped_username)";
+                $filter = self::with_user_filter("(uid=$escaped_username)");
                 $result = ldap_search($ldapConn, config('LDAP_BASE'), $filter);
                 $entries = ldap_get_entries($ldapConn, $result);
 
@@ -161,7 +197,7 @@ namespace auth {
             }
 
             $escaped_uid = ldap_escape($uid, '', LDAP_ESCAPE_FILTER);
-            $filter = "(uid=$escaped_uid)";
+            $filter = self::with_user_filter("(uid=$escaped_uid)");
             $attributes = ["uid", "displayName", "department", "departmentNumber", "mail", "telephoneNumber"];
 
             $cache = \cache\CacheWrapper::getInstance();
@@ -190,10 +226,11 @@ namespace auth {
          * @return array List of ['uid' => ..., 'name' => display name or ''], sorted by uid.
          *               Uids that are not valid Unix usernames are left out.
          * @throws AuthenticationError If the LDAP search fails
+         * @throws ConfigurationError If LDAP_USER_FILTER is invalid
          */
         function search_usernames(string $query, array $exclude, int $limit): array {
             $escaped_query = ldap_escape($query, '', LDAP_ESCAPE_FILTER);
-            $filter = "(|(uid=$escaped_query*)(displayName=*$escaped_query*))";
+            $filter = self::with_user_filter("(|(uid=$escaped_query*)(displayName=*$escaped_query*))");
 
             // Ask for more entries than needed, as excluded users are only dropped afterwards.
             // @ suppresses the "Partial search results returned: Sizelimit exceeded" warning.

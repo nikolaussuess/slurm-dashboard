@@ -1,0 +1,21 @@
+<div class="modal" tabindex="-1" role="dialog" aria-hidden="false" style="display: block">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">{{VERB}} job {{JOBID}}</h5>
+            </div>
+            <div class="modal-body">
+                <p><strong>Do you really want to {{VERB_LOWER}} the following job?</strong></p>
+                <p>Job ID {{JOBID}} ({{JOBNAME}})</p>
+                <p>{{EXPLANATION}}</p>
+            </div>
+            <div class="modal-footer">
+                <form method="post" action="?action={{ACTION}}&job_id={{JOBID}}&do=perform" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
+                    <button type="submit" class="btn btn-primary">{{VERB}} job</button>
+                </form>
+                <a href="?action=jobs" type="button" class="btn btn-secondary" data-dismiss="modal">Close</a>
+            </div>
+        </div>
+    </div>
+</div>

@@ -2,6 +2,9 @@
 
 namespace client;
 require_once __DIR__ . '/AbstractClient.inc.php';
+require_once __DIR__ . '/../exceptions/UnsupportedOperationException.inc.php';
+
+use exceptions\UnsupportedOperationException;
 
 class V0040Client extends AbstractClient {
 
@@ -98,5 +101,33 @@ class V0040Client extends AbstractClient {
         return $shares;
     }
 
+    /** @inheritDoc */
+    function supports_reservation_management() : bool {
+        // v0.0.40 only offers GET /reservations and GET /reservation/{reservation_name}.
+        return FALSE;
+    }
 
+    /** @inheritDoc */
+    function create_reservation(array $reservation) : bool {
+        throw new UnsupportedOperationException(
+            "Creating reservations is not supported by the REST API version " . static::api_version . ".",
+            "create_reservation() called for " . static::api_version
+        );
+    }
+
+    /** @inheritDoc */
+    function update_reservation(string $name, array $changes) : bool {
+        throw new UnsupportedOperationException(
+            "Modifying reservations is not supported by the REST API version " . static::api_version . ".",
+            "update_reservation() called for " . static::api_version
+        );
+    }
+
+    /** @inheritDoc */
+    function delete_reservation(string $name) : bool {
+        throw new UnsupportedOperationException(
+            "Deleting reservations is not supported by the REST API version " . static::api_version . ".",
+            "delete_reservation() called for " . static::api_version
+        );
+    }
 }

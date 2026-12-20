@@ -537,35 +537,6 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
-    function supports_reservation_management() : bool {
-        return FALSE;
-    }
-
-    /** @inheritDoc */
-    function create_reservation(array $reservation) : bool {
-        throw new RequestFailedException(
-            "Creating reservations is not supported by the REST API version " . static::api_version . ".",
-            "create_reservation() called for " . static::api_version
-        );
-    }
-
-    /** @inheritDoc */
-    function update_reservation(string $name, array $changes) : bool {
-        throw new RequestFailedException(
-            "Modifying reservations is not supported by the REST API version " . static::api_version . ".",
-            "update_reservation() called for " . static::api_version
-        );
-    }
-
-    /** @inheritDoc */
-    function delete_reservation(string $name) : bool {
-        throw new RequestFailedException(
-            "Deleting reservations is not supported by the REST API version " . static::api_version . ".",
-            "delete_reservation() called for " . static::api_version
-        );
-    }
-
-    /** @inheritDoc */
     function cancel_job(string|int $job_id) : bool {
         $json = RequestFactory::newRequest()->request_delete("job/" . $job_id, 'slurm', static::api_version);
         log_errors_and_warnings_in_slurmrestd_response($json, "DELETE /job/$job_id: errors: ");

@@ -293,7 +293,8 @@ interface Client{
      * </pre>
      * @return bool TRUE if the reservation was created, FALSE otherwise.
      * @throws \exceptions\ValidationException If the reservation data is invalid.
-     * @throws \exceptions\RequestFailedException If the API version does not support it or the request fails.
+     * @throws \exceptions\UnsupportedOperationException If the API version does not support it (see supports_reservation_management()).
+     * @throws \exceptions\RequestFailedException If the request fails.
      */
     function create_reservation(array $reservation) : bool;
 
@@ -307,7 +308,8 @@ interface Client{
      *     If only the start time is given, Slurm keeps the duration and moves the end.
      * @return bool TRUE if the reservation was updated, FALSE otherwise (e.g. if it does not exist).
      * @throws \exceptions\ValidationException If the changes are invalid.
-     * @throws \exceptions\RequestFailedException If the API version does not support it or the request fails.
+     * @throws \exceptions\UnsupportedOperationException If the API version does not support it (see supports_reservation_management()).
+     * @throws \exceptions\RequestFailedException If the request fails.
      */
     function update_reservation(string $name, array $changes) : bool;
 
@@ -315,7 +317,8 @@ interface Client{
      * Delete a reservation.
      * @param string $name Name of the reservation.
      * @return bool TRUE if the reservation was deleted, FALSE otherwise (errors are shown via addError()).
-     * @throws \exceptions\RequestFailedException If the API version does not support it or the request fails.
+     * @throws \exceptions\UnsupportedOperationException If the API version does not support it (see supports_reservation_management()).
+     * @throws \exceptions\RequestFailedException If the request fails.
      */
     function delete_reservation(string $name) : bool;
 

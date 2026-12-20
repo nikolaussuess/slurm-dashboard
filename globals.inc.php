@@ -37,7 +37,9 @@ function cfg_env(string $name, string $default = TO_BE_REPLACED) : string {
 $config = [
 
     /**
-     * Name of the cluster.
+     * Internal Slurm cluster name, as registered in slurmdb (e.g. "mycluster").
+     * This value is used both for display and as the cluster identifier in slurmdb API calls.
+     * It must match the cluster name exactly as shown by: sacctmgr show cluster
      */
     'CLUSTER_NAME' => cfg_env('CLUSTER_NAME'),
 
@@ -138,6 +140,14 @@ $config = [
      * Optional; leave TO_BE_REPLACED if you do not want to use LDAP authentication.
      */
     'LDAP_ADMIN_PASSWORD' => cfg_env('LDAP_ADMIN_PASSWORD'),
+
+    /**
+     * Additional LDAP filter that every user must match, e.g. '(objectClass=posixAccount)' or
+     * '(memberOf=cn=cluster-users,ou=groups,dc=example,dc=com)'. It is combined with AND and applies to
+     * the login, the LDAP data shown for users and the username suggestions of the add-user form.
+     * Optional; leave empty to accept all users with a uid in LDAP_BASE.
+     */
+    'LDAP_USER_FILTER' => cfg_env('LDAP_USER_FILTER', ''),
 
     // ------------------------------------------------------------------
     // SSH CONFIGURATION (LOCAL AUTHENTICATION)

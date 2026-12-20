@@ -12,6 +12,8 @@
     --dash-accent-text: #2457A6;
     --dash-zebra: #F6F7F9;
     --dash-row-hover: #EBF0F8;
+    --dash-maint: #FD7E14;        /* Maintenance reservations; orange, since yellow means PLANNED */
+    --dash-maint-bg: #FFE8D6;
     --dash-page-gutter: clamp(1.5rem, 6vw, 6rem); /* Space left and right of the page contents */
 
     --bs-primary: var(--dash-accent);
@@ -30,6 +32,8 @@
     --dash-accent-text: #8AB8FF;
     --dash-zebra: rgba(255, 255, 255, .04);
     --dash-row-hover: rgba(138, 184, 255, .13);
+    --dash-maint: #FD7E14;
+    --dash-maint-bg: rgba(253, 126, 20, .18);
 
     --bs-primary: var(--dash-accent);
     --bs-primary-rgb: 47, 111, 204;
@@ -671,6 +675,11 @@ footer {
     height: auto; /* override Bootstrap's fixed height */
 }
 
+/* Text inputs next to a multiselect widget get the same height as its control */
+.user-filter-form .form-control {
+    min-height: 44px;
+}
+
 .ms-chips {
     display: flex;
     flex-wrap: wrap;
@@ -756,6 +765,11 @@ footer {
     background-color: var(--bs-primary-border-subtle);
 }
 
+/* Suggestion highlighted via keyboard (user-autocomplete.js) */
+.ms-option.ac-active {
+    background-color: var(--dash-row-hover);
+}
+
 .ms-option.ms-no-results {
     color: var(--bs-secondary-color);
     cursor: default;
@@ -797,4 +811,199 @@ footer {
 .unusable-nodes-toggle.collapsed .label-less,
 .unusable-nodes-toggle:not(.collapsed) .label-more {
     display: none;
+}
+
+/* Account hierarchy: tree lines drawn with borders so they connect across table rows */
+.account-tree {
+    --tree-pad: .5rem;    /* cell padding of .table */
+    --tree-indent: 1.5rem;
+    position: relative;
+}
+.table-sm .account-tree {
+    --tree-pad: .25rem;   /* cell padding of .table-sm */
+}
+.account-tree .tree-line,
+.account-tree .tree-branch {
+    position: absolute;
+    top: -1px;            /* bridge the row border */
+    margin-left: .4rem;
+    border-left: 1px solid var(--bs-secondary-color);
+}
+.account-tree .tree-line {
+    bottom: 0;
+}
+.account-tree .tree-branch {
+    height: calc(50% + 1px);
+    width: calc(var(--tree-indent) - .6rem);
+    border-bottom: 1px solid var(--bs-secondary-color);
+}
+
+/* Reservation forms: show only the field (end time or duration) selected by the radio buttons */
+.reservation-end:has(#end_mode_duration:checked) .reservation-end-time,
+.reservation-end:has(#end_mode_end_time:checked) .reservation-duration {
+    display: none;
+}
+
+.badge-maint {
+    background-color: var(--dash-maint);
+    color: #000;
+    font-weight: 600;
+}
+
+/* Reservation table: fit the card instead of growing to max-content, so that long cells wrap */
+.tableFixHead #reservation-table {
+    width: 100%;
+}
+
+/* Reservation table: a reservation consists of two rows, like the compact job queue */
+#reservation-table tbody tr:nth-child(4n+1) td,
+#reservation-table tbody tr:nth-child(4n+2) td {
+    background-color: var(--dash-zebra);
+}
+
+/* Maintenance reservations: orange background and a thick orange edge over both rows */
+#reservation-table tbody tr.reservation-maint td {
+    background-color: var(--dash-maint-bg);
+}
+
+#reservation-table tbody tr.reservation-maint td:first-child {
+    box-shadow: inset 4px 0 0 var(--dash-maint);
+}
+
+/* Green edge for reservations the user can use; maintenances the user can use get green and orange */
+#reservation-table tbody tr.reservation-usable td:first-child {
+    box-shadow: inset 4px 0 0 var(--bs-success);
+}
+
+#reservation-table tbody tr.reservation-usable.reservation-maint td:first-child {
+    box-shadow: inset 4px 0 0 var(--bs-success), inset 8px 0 0 var(--dash-maint);
+    padding-left: calc(.5rem + 4px);
+}
+
+/* Reservations the logged-in user can use */
+.badge-usable {
+    background-color: var(--bs-success-bg-subtle);
+    color: var(--bs-success-text-emphasis);
+    border: 1px solid var(--bs-success-border-subtle);
+}
+
+.card.border-maint {
+    border-color: var(--dash-maint);
+}
+
+#reservation-table tbody tr:nth-child(2n+1):hover td,
+#reservation-table tbody tr:nth-child(2n+1):hover + tr td,
+#reservation-table tbody tr:nth-child(2n+1):has(+ tr:hover) td,
+#reservation-table tbody tr:nth-child(2n):hover td {
+    background-color: var(--dash-row-hover);
+}
+
+/* The two rows of a reservation belong together, so there is no line between them */
+#reservation-table thead tr:first-child th:not([rowspan]),
+#reservation-table tbody tr:nth-child(2n+1) td:not([rowspan]) {
+    border-bottom: 0;
+}
+
+#reservation-table thead tr:first-child th:not([rowspan]) {
+    box-shadow: none;
+}
+
+#reservation-table .reservation-flags {
+    max-width: 11rem;
+}
+
+/* Scheduled maintenances banner: collapsed to one line, details on click */
+.maint-banner {
+    background-color: var(--dash-maint-bg);
+    border: 1px solid var(--dash-maint);
+    border-left-width: 4px;
+    color: var(--bs-body-color);
+    overflow: hidden;
+}
+
+.maint-banner-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .75rem;
+    width: 100%;
+    padding: .6rem 1rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+}
+
+.maint-banner-toggle:focus-visible {
+    outline: 2px solid var(--banner-accent, var(--dash-maint));
+    outline-offset: -2px;
+}
+
+.maint-banner-next {
+    color: var(--bs-secondary-color);
+    font-size: .9rem;
+}
+
+/* Chevron that points down when collapsed and up when expanded */
+.maint-banner-chevron::before {
+    content: "";
+    display: inline-block;
+    width: .55rem;
+    height: .55rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: translateY(-25%) rotate(45deg);
+    transition: transform .2s;
+}
+
+.maint-banner-toggle:not(.collapsed) .maint-banner-chevron::before {
+    transform: translateY(25%) rotate(-135deg);
+}
+
+.maint-banner-body {
+    padding: .1rem 1rem 1rem;
+    border-top: 1px solid var(--banner-accent, var(--dash-maint));
+}
+
+/* Neutral variant of the collapsible banner, e.g. for the explanation on the reservations page */
+.maint-banner.info-banner {
+    --banner-accent: var(--bs-border-color);
+    background-color: var(--bs-tertiary-bg);
+    border-color: var(--bs-border-color);
+    border-left-color: var(--bs-secondary-color);
+}
+
+.info-banner .maint-banner-body p:last-child {
+    margin-bottom: 0;
+}
+
+.maint-list {
+    margin: .75rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.maint-list > li + li {
+    margin-top: .4rem;
+}
+
+.maint-list > li::marker {
+    color: var(--dash-maint);
+}
+
+.maint-dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    margin-top: .25rem;
+}
+
+.maint-date, .maint-date-more {
+    background-color: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    border: 1px solid var(--dash-maint);
+    font-weight: 500;
+}
+
+.maint-date-more {
+    border-style: dashed;
 }

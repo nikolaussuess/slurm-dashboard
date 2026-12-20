@@ -160,6 +160,45 @@ abstract class AbstractRequest implements Request {
     }
 
     /**
+     * Check for slurmrestd's "nothing changed" answer.
+     *
+     * When slurmdbd reports SLURM_NO_CHANGE_IN_DATA (rc 1900, "Request didn't affect anything"),
+     * slurmrestd answers with HTTP 304 Not Modified and an EMPTY body. json_decode('') fails, so
+     * without this check the caller only got the misleading exception
+     * "Server response could not be interpreted.".
+     * @param int $http_code HTTP response code
+     * @param string $body Raw response body
+     * @return bool TRUE if this is a 304 response without a body
+     */
+    private function is_not_modified(int $http_code, string $body): bool {
+        return $http_code === 304 && trim($body) === '';
+    }
+
+    /**
+     * Build a slurmrestd-like response array for an HTTP 304 answer, so that callers can treat it
+     * like any other error via \utils\show_errors() and empty($json['errors']).
+     *
+     * Important: slurmrestd does NOT commit in this case. Everything slurmdbd already did inside the
+     * same request is rolled back. Example: POST /users_association/ for a soft-deleted user whose
+     * associations are still active (see AbstractClient::create_user()). The "un-delete" of the user is rolled back
+     * because no new association had to be created.
+     * @param string $method HTTP method (for the error source)
+     * @param string $endpoint Endpoint (for the error source)
+     * @return array Response array with a single entry in 'errors'
+     */
+    private function not_modified_response(string $method, string $endpoint): array {
+        return [
+            'errors' => [[
+                'error_number' => 1900,
+                'error'        => "Request didn't affect anything (slurmrestd answered HTTP 304 Not Modified, nothing was committed).",
+                'description'  => 'slurmdbd returned SLURM_NO_CHANGE_IN_DATA; slurmrestd rolled back the request.',
+                'source'       => "$method $endpoint",
+            ]],
+            'warnings' => [],
+        ];
+    }
+
+    /**
      * Decode a JSON response body.
      * @param string $body Raw response body
      * @return array Decoded associative array
@@ -238,6 +277,8 @@ abstract class AbstractRequest implements Request {
         );
         [$http_code, $content_type, $body] = $this->execute($ch);
         $this->check_response($http_code, $content_type);
+        if ($this->is_not_modified($http_code, $body))
+            return $this->not_modified_response('DELETE', $endpoint);
         return $this->decode_json($body);
     }
 
@@ -262,6 +303,8 @@ abstract class AbstractRequest implements Request {
         curl_setopt($ch, CURLOPT_POSTFIELDS, $jsonData);
         [$http_code, $content_type, $body] = $this->execute($ch);
         $this->check_response($http_code, $content_type);
+        if ($this->is_not_modified($http_code, $body))
+            return $this->not_modified_response('POST', $endpoint);
         return $this->decode_json($body);
     }
 }

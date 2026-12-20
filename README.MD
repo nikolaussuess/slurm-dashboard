@@ -33,6 +33,7 @@ However, any slurm version `>= 23.11.x` should work. If you encounter any issues
 - Allow users to cancel their own jobs (requires JWT).
 - Allow users to edit their own jobs and allow admins to edit all jobs (requires JWT).
 - Allow administrators to `DRAIN` or undrain nodes (requires JWT).
+- List reservations for all users, and allow administrators to add, edit and delete them, including maintenances (requires JWT and REST API v0.0.43).
 
 ![Job queue](./imgs/queue.png?raw=true "Job queue")
 
@@ -42,7 +43,6 @@ However, any slurm version `>= 23.11.x` should work. If you encounter any issues
 - Wiki feature to add useful information about features, nodes and so on (see branch [feature-wiki](https://github.com/nikolaussuess/slurm-dashboard/tree/feature-wiki)).
 - Allow admins to add users via the web interface (see branch [feature-add-edit-user](https://github.com/nikolaussuess/slurm-dashboard/tree/feature-add-edit-user)).
 #### Currently not under active development
-- Allow admins to add advanced reservations and maintenances via the web interface.
 - Allow users to submit jobs via a web interface.
 
 ## Requirements
@@ -179,6 +179,9 @@ However, any slurm version `>= 23.11.x` should work. If you encounter any issues
     SetEnv LDAP_BASE           "cn=users,dc=i,dc=example,dc=com"
     SetEnv LDAP_ADMIN_USER     "ldapadmin"
     SetEnv LDAP_ADMIN_PASSWORD "password"
+    # Optional: only users matching this filter can log in and are suggested in the add-user form.
+    # Leave empty (or omit) to allow all users in LDAP_BASE.
+    # SetEnv LDAP_USER_FILTER    "(memberOf=cn=cluster-users,ou=groups,dc=example,dc=com)"
 
     # OPTIONAL SSH/LOCAL AUTHENTICATION PARAMETERS
     # Required for local (SSH) authentication. Both php-ssh2 must be installed AND SSH_SERVER_URL must be set.
@@ -323,6 +326,10 @@ If using a Unix socket, the UID/GID of the `slurm-dashboard` container user (def
 For more information see `docker/docker-compose.example.yml`.
 
 In a production environment, you likely want to combine this docker setup with a reverse proxy and enable SSL. This can be done, e.g., with [`nginx-proxy`](https://github.com/nginx-proxy/nginx-proxy) and [`acme-companion`](https://github.com/nginx-proxy/acme-companion), see [here (incl. references)](https://github.com/nginx-proxy/acme-companion/blob/main/docs/Docker-Compose.md).
+
+## Known Issues
+
+- **Multiple clusters:** The dashboard assumes a single Slurm cluster. It may work with multiple clusters, but changing a user's default account can cause display issues — the new default account is set correctly in slurmdb, but the old one may still be shown in the UI. The root cause is currently unknown.
 
 ## License
 This project is currently licensed under the [MIT License](https://github.com/nikolaussuess/slurm-dashboard/blob/master/LICENSE).

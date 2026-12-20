@@ -59,9 +59,9 @@ namespace {
         }
 
         $dbquery = \client\ClientFactory::newClient();
-        $associations = $dbquery->get_user($username);
+        $user = $dbquery->get_user($username);
 
-        if(empty($associations['users'])){
+        if($user === NULL){
             addError("No such account.");
             return FALSE;
         }
@@ -69,7 +69,7 @@ namespace {
         # Authenticate with LDAP
         if($method == \auth\LDAP::METHOD_NAME && \auth\LDAP::is_supported()) {
             if (\auth\LDAP::login($username, $password)) {
-                $_SESSION['USER_OBJ'] = $associations;
+                $_SESSION['USER_OBJ'] = $user;
                 return TRUE;
             }
             else {
@@ -84,7 +84,7 @@ namespace {
         # Authentication with SSH
         if($method == \auth\Local::METHOD_NAME && \auth\Local::is_supported()){
             if(\auth\Local::login($username, $password)){
-                $_SESSION['USER_OBJ'] = $associations;
+                $_SESSION['USER_OBJ'] = $user;
                 return TRUE;
             }
             else {
@@ -174,9 +174,7 @@ namespace auth {
     function current_user_is_admin() : bool {
         return
             isset($_SESSION['USER']) &&
-            isset($_SESSION['USER_OBJ']['users'][0]['administrator_level']) &&
-            isset($_SESSION['USER_OBJ']['users'][0]['administrator_level'][0]) &&
-            $_SESSION['USER_OBJ']['users'][0]['administrator_level'][0] == "Administrator";
+            ($_SESSION['USER_OBJ']['administrator_level'] ?? NULL) === "Administrator";
     }
 
     /**

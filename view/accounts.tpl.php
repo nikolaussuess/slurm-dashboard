@@ -67,8 +67,8 @@ EOF;
 /**
  * Renders the detail view for a single account.
  * @param string $account_name Account name.
- * @param array $account_arr Raw slurmdb account object.
- * @param array|null $root_assoc Account-level association (user=""), or NULL if unavailable.
+ * @param array $account_arr Account as returned by Client::get_account().
+ * @param ?array $root_assoc Account-level association as returned by Client::get_account_root_association(), or NULL if unavailable.
  * @param string[] $account_users Sorted list of usernames with an association under this account.
  * @return string Rendered HTML.
  */
@@ -87,7 +87,7 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
 
     $desc_e   = htmlspecialchars($account_arr['description'] ?? '', ENT_QUOTES, 'UTF-8');
     $org_e    = htmlspecialchars($account_arr['organization'] ?? '', ENT_QUOTES, 'UTF-8');
-    $parent_e = htmlspecialchars(($root_assoc ?? [])['parent_account'] ?? '', ENT_QUOTES, 'UTF-8');
+    $parent_e = htmlspecialchars($root_assoc['parent_account'] ?? '', ENT_QUOTES, 'UTF-8');
 
     $contents .= '<table class="table table-bordered mt-3" style="max-width: 600px">';
     $contents .= '<tr><th>Name</th><td><code>' . $name_e . '</code></td></tr>';
@@ -95,6 +95,16 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
     $contents .= '<tr><th>Description</th><td>' . ($desc_e !== '' ? $desc_e : '<i>–</i>') . '</td></tr>';
     $contents .= '<tr><th>Organization</th><td>' . ($org_e !== '' ? $org_e : '<i>–</i>') . '</td></tr>';
     $contents .= '<tr><th>Parent Account</th><td>' . ($parent_e !== '' ? $parent_e : '<i>–</i>') . '</td></tr>';
+    if (($root_assoc['lineage'] ?? '') !== '')
+        $contents .= '<tr><th>Lineage</th><td><code>' . htmlspecialchars($root_assoc['lineage'], ENT_QUOTES, 'UTF-8') . '</code></td></tr>';
+    if (($root_assoc['comment'] ?? '') !== '')
+        $contents .= '<tr><th>Comment</th><td>' . htmlspecialchars($root_assoc['comment'], ENT_QUOTES, 'UTF-8') . '</td></tr>';
+    $contents .= '<tr><th>Fairshare</th><td>' . (isset($root_assoc['shares']) ? (int)$root_assoc['shares'] : '<i>–</i>') . '</td></tr>';
+    $contents .= '<tr><th>Priority</th><td>' . (isset($root_assoc['priority']) ? (int)$root_assoc['priority'] : '<i>–</i>') . '</td></tr>';
+    $qos_e = htmlspecialchars(implode(', ', $root_assoc['qos'] ?? []), ENT_QUOTES, 'UTF-8');
+    $contents .= '<tr><th>QOS</th><td>' . ($qos_e !== '' ? $qos_e : '<i>–</i>') . '</td></tr>';
+    $default_qos_e = htmlspecialchars($root_assoc['default_qos'] ?? '', ENT_QUOTES, 'UTF-8');
+    $contents .= '<tr><th>Default QOS</th><td>' . ($default_qos_e !== '' ? $default_qos_e : '<i>–</i>') . '</td></tr>';
 
     // Coordinators
     $coordinators = $account_arr['coordinators'] ?? [];
@@ -109,6 +119,42 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
     }
 
     $contents .= '</table>';
+
+    // Limits: only the ones that are set. Grp* apply to the whole account, Max* are inherited by its users.
+    $limits = array_filter($root_assoc['limits'] ?? [], fn($v) => $v !== NULL);
+    $contents .= '<h5 class="mt-4">Limits</h5>';
+    if (empty($limits)) {
+        $contents .= '<p class="text-muted">No limits are set for this account.</p>';
+    } else {
+        $contents .= '<table class="table table-bordered" style="max-width: 600px">';
+        foreach (array(
+            'Account total (Grp*)' => array(
+                'grp_jobs' => 'GrpJobs', 'grp_submit_jobs' => 'GrpSubmitJobs', 'grp_jobs_accrue' => 'GrpJobsAccrue',
+                'grp_wall' => 'GrpWall', 'grp_tres' => 'GrpTRES', 'grp_tres_mins' => 'GrpTRESMins',
+                'grp_tres_run_mins' => 'GrpTRESRunMins',
+            ),
+            'Default per user / job (Max*)' => array(
+                'max_jobs' => 'MaxJobs', 'max_submit_jobs' => 'MaxSubmitJobs', 'max_jobs_accrue' => 'MaxJobsAccrue',
+                'max_wall' => 'MaxWall', 'max_tres_per_job' => 'MaxTRES', 'max_tres_per_node' => 'MaxTRESPerNode',
+                'max_tres_mins_per_job' => 'MaxTRESMins',
+            ),
+        ) as $group_label => $fields) {
+            $rows = '';
+            foreach ($fields as $key => $label) {
+                if (!isset($limits[$key]))
+                    continue;
+                // Wall limits are given in minutes
+                $rows .= '<tr><th>' . $label . '</th><td><code>' . htmlspecialchars(
+                    str_ends_with($key, '_wall')
+                        ? sprintf('%d-%02d:%02d:00', intdiv($limits[$key], 1440), intdiv($limits[$key] % 1440, 60), $limits[$key] % 60)
+                        : (string)$limits[$key],
+                    ENT_QUOTES, 'UTF-8') . '</code></td></tr>';
+            }
+            if ($rows !== '')
+                $contents .= '<tr><th colspan="2" class="table-secondary">' . $group_label . '</th></tr>' . $rows;
+        }
+        $contents .= '</table>';
+    }
 
     $contents .= '<h5 class="mt-4">Users</h5>';
     if (empty($account_users)) {
@@ -147,8 +193,8 @@ function get_delete_account_confirm(string $account_name): string {
 /**
  * Renders the add-account or edit-account form.
  * @param bool $is_edit TRUE for edit mode, FALSE for add mode.
- * @param array|null $account_arr Current account object from slurmdb (edit mode only).
- * @param array|null $root_assoc Current account-level association (edit mode only).
+ * @param ?array $account_arr Account as returned by Client::get_account() (edit mode only).
+ * @param ?array $root_assoc Account-level association as returned by Client::get_account_root_association() (edit mode only).
  * @param array $all_accounts All existing account names (for parent select).
  * @param array $all_qos All existing QOS names (for default_qos select).
  * @return string Rendered HTML form.
@@ -158,8 +204,6 @@ function get_account_form(bool $is_edit, ?array $account_arr, ?array $root_assoc
     $current_org  = '';
 
     if ($is_edit && $account_arr !== NULL) {
-        // $root_assoc may be NULL if the API did not return an account-level association.
-        $assoc        = $root_assoc ?? [];
         $current_desc = $account_arr['description'] ?? '';
         $current_org  = $account_arr['organization'] ?? '';
     }

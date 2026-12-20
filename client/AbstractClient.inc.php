@@ -224,6 +224,7 @@ abstract class AbstractClient implements Client {
         return array_column($json['accounts'], 'name');
     }
 
+    /** @inheritDoc */
     function get_accounts(): array {
         $json = RequestFactory::newRequest()->request_json("accounts", 'slurmdb', static::api_version, 3600);
         log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/accounts: ");
@@ -277,6 +278,7 @@ abstract class AbstractClient implements Client {
         );
     }
 
+    /** @inheritDoc */
     function get_account_users(string $account_name): array {
         $json  = RequestFactory::newRequest()->request_json(
             "associations?account=" . urlencode($account_name), 'slurmdb', static::api_version
@@ -291,18 +293,71 @@ abstract class AbstractClient implements Client {
         return array_unique($users);
     }
 
+    /** @inheritDoc */
     function get_account_root_association(string $account_name): ?array {
-        // TODO
         // No "&user=" filter: slurmrestd treats an empty user filter as "any user" and then omits the
         // account-level association (user=""). So the account-level association is picked in PHP.
-        $json = RequestFactory::newRequest()->request_json(
-            "associations?account=" . urlencode($account_name) . "&cluster=" . urlencode(config('CLUSTER_NAME')),
-            'slurmdb', static::api_version
-        );
-        foreach ($json['associations'] ?? [] as $assoc) {
-            if (($assoc['user'] ?? '') === '' && ($assoc['partition'] ?? '') === '') return $assoc;
+        $endpoint = "associations?account=" . urlencode($account_name) . "&cluster=" . urlencode(config('CLUSTER_NAME'));
+        $json = RequestFactory::newRequest()->request_json($endpoint, 'slurmdb', static::api_version);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/{$endpoint}: ");
+
+        if( ! array_key_exists('associations', $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve the association of account $account_name from slurmdbd: ",
+                TRUE,
+                "Response of GET /slurmdb/{$endpoint} does not contain a 'associations' key."
+            );
         }
-        return NULL;
+
+        $json_assoc = NULL;
+        foreach ($json['associations'] as $assoc) {
+            if (($assoc['user'] ?? '') === '' && ($assoc['partition'] ?? '') === '') {
+                $json_assoc = $assoc;
+                break;
+            }
+        }
+        if ($json_assoc === NULL)
+            return NULL;
+
+        // Number object {set, infinite, number} -> int, NULL if not set or infinite
+        $number = fn(?array $n): ?int => ($n['set'] ?? FALSE) && !($n['infinite'] ?? FALSE) ? (int)$n['number'] : NULL;
+        // TRES list -> "cpu=8,mem=64G,gres/gpu=2" as shown by sacctmgr, NULL if empty. Memory is given in MiB.
+        $tres = fn(?array $list): ?string => empty($list) ? NULL : implode(',', array_map(
+            fn($t) => $t['type'] . ($t['name'] !== '' ? '/' . $t['name'] : '') . '='
+                . ($t['type'] === 'mem' && $t['count'] % 1024 === 0 ? ($t['count'] / 1024) . 'G' : $t['count'] . ($t['type'] === 'mem' ? 'M' : '')),
+            $list
+        ));
+        // The API names do not match the sacctmgr names: max.jobs.per.* are the Grp* limits (whole account),
+        // max.jobs.* the Max* limits (per user/job). Verified with sacctmgr for v0.0.40 and v0.0.43.
+        $max = $json_assoc['max'] ?? [];
+
+        return array(
+            'parent_account' => ($json_assoc['parent_account'] ?? '') !== '' ? $json_assoc['parent_account'] : NULL,
+            'lineage'        => $json_assoc['lineage'] ?? '',
+            'comment'        => $json_assoc['comment'] ?? '',
+            'flags'          => $json_assoc['flags'] ?? [],
+            'shares'         => isset($json_assoc['shares_raw']) ? (int)$json_assoc['shares_raw'] : NULL,
+            'priority'       => $number($json_assoc['priority'] ?? NULL),
+            'qos'            => $json_assoc['qos'] ?? [],
+            'default_qos'    => ($json_assoc['default']['qos'] ?? '') !== '' ? $json_assoc['default']['qos'] : NULL,
+            'limits'         => array(
+                'grp_jobs'              => $number($max['jobs']['per']['count'] ?? NULL),
+                'grp_submit_jobs'       => $number($max['jobs']['per']['submitted'] ?? NULL),
+                'grp_jobs_accrue'       => $number($max['jobs']['per']['accruing'] ?? NULL),
+                'grp_wall'              => $number($max['per']['account']['wall_clock'] ?? NULL),
+                'grp_tres'              => $tres($max['tres']['total'] ?? NULL),
+                'grp_tres_mins'         => $tres($max['tres']['group']['minutes'] ?? NULL),
+                'grp_tres_run_mins'     => $tres($max['tres']['group']['active'] ?? NULL),
+                'max_jobs'              => $number($max['jobs']['active'] ?? NULL),
+                'max_submit_jobs'       => $number($max['jobs']['total'] ?? NULL),
+                'max_jobs_accrue'       => $number($max['jobs']['accruing'] ?? NULL),
+                'max_wall'              => $number($max['jobs']['per']['wall_clock'] ?? NULL),
+                'max_tres_per_job'      => $tres($max['tres']['per']['job'] ?? NULL),
+                'max_tres_per_node'     => $tres($max['tres']['per']['node'] ?? NULL),
+                'max_tres_mins_per_job' => $tres($max['tres']['minutes']['per']['job'] ?? NULL),
+            ),
+        );
     }
 
     /** @inheritDoc */
@@ -322,6 +377,7 @@ abstract class AbstractClient implements Client {
         return $parents;
     }
 
+    /** @inheritDoc */
     function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos, bool $is_new = FALSE): bool {
         $cluster = config('CLUSTER_NAME');
 
@@ -408,6 +464,7 @@ abstract class AbstractClient implements Client {
         return array_column($json['users'], 'name');
     }
 
+    /** @inheritDoc */
     function get_qos_list(): array {
         $json = RequestFactory::newRequest()->request_json("qos", 'slurmdb', static::api_version, 3600);
         log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/qos: ");
@@ -424,8 +481,8 @@ abstract class AbstractClient implements Client {
         return array_column($json['qos'], 'name');
     }
 
+    /** @inheritDoc */
     function save_user(string $username, string $default_account, array $new_associations = [], array $old_accounts = [], ?string $admin_level = NULL): bool {
-        // TODO
         $cluster = config('CLUSTER_NAME');
 
         // Safety net: this method uses POST /users/ + POST /associations/. On a soft-deleted user

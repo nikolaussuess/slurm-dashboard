@@ -99,10 +99,29 @@ interface Client{
     function get_account(string $account_name): ?array;
 
     /**
-     * Returns the account-level association for a given account (user field is empty).
-     * Used to read parent_account, shares, and default_qos for the edit form.
+     * Returns the account-level association for a given account (user field is empty) on CLUSTER_NAME.
+     * Grp* limits apply to the whole account, Max* limits are the defaults inherited by the user associations.
      * @param string $account_name Account name.
-     * @return array|null The association array, or NULL if not found.
+     * @return ?array NULL if the account has no account-level association, an associative array otherwise:
+     * <pre>
+     * array(
+     * 'parent_account' => ?string,  // NULL for a top-level account
+     * 'lineage'        => $json_assoc['lineage'] ?? '',  // e.g. "/science/testaccount/"
+     * 'comment'        => $json_assoc['comment'] ?? '',
+     * 'flags'          => $json_assoc['flags'] ?? [],
+     * 'shares'         => ?int,  // Fairshare (shares_raw)
+     * 'priority'       => ?int,  // NULL if not set
+     * 'qos'            => $json_assoc['qos'] ?? [],
+     * 'default_qos'    => ?string,
+     * 'limits'         => array(  // each NULL if not set; *_wall in minutes, *tres* as "cpu=8,mem=64G,gres/gpu=2"
+     *     'grp_jobs' => ?int, 'grp_submit_jobs' => ?int, 'grp_jobs_accrue' => ?int, 'grp_wall' => ?int,
+     *     'grp_tres' => ?string, 'grp_tres_mins' => ?string, 'grp_tres_run_mins' => ?string,
+     *     'max_jobs' => ?int, 'max_submit_jobs' => ?int, 'max_jobs_accrue' => ?int, 'max_wall' => ?int,
+     *     'max_tres_per_job' => ?string, 'max_tres_per_node' => ?string, 'max_tres_mins_per_job' => ?string,
+     * ),
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      */
     function get_account_root_association(string $account_name): ?array;
 

@@ -105,16 +105,34 @@ function format_reservation_flags(array $flags) : string {
 /**
  * Formats a comma-separated list, shortened to its first entries. The full list is shown as tooltip.
  * @param string $csv Comma-separated list, e.g. of users
+ * @param ?\Closure $render Renders an entry as escaped HTML, e.g. link_user(); NULL escapes it.
+ *                         A leading "-" (excluded entry) is kept in front of the rendered entry.
  * @param int $max Number of entries that are shown
  * @return string Rendered HTML, e.g. "alice, bob, carol +4"
  */
-function format_reservation_short_list(string $csv, int $max = 3) : string {
+function format_reservation_short_list(string $csv, ?\Closure $render = NULL, int $max = 3) : string {
     $items = explode(',', $csv);
-    $shown = htmlspecialchars(implode(', ', array_slice($items, 0, $max)), ENT_QUOTES, 'UTF-8');
+    $shown = format_reservation_list(implode(',', array_slice($items, 0, $max)), $render);
     if( count($items) <= $max )
         return $shown;
     return '<span title="' . htmlspecialchars(implode(', ', $items), ENT_QUOTES, 'UTF-8') . '">' . $shown
          . ' <span class="badge rounded-pill bg-secondary-subtle text-body">+' . (count($items) - $max) . '</span></span>';
+}
+
+/**
+ * Formats a comma-separated list.
+ * @param string $csv Comma-separated list, e.g. of users
+ * @param ?\Closure $render Renders an entry as escaped HTML, e.g. link_user(); NULL escapes it.
+ *                         A leading "-" (excluded entry) is kept in front of the rendered entry.
+ * @return string Rendered HTML, e.g. "alice, bob"; a dash for an empty list
+ */
+function format_reservation_list(string $csv, ?\Closure $render = NULL) : string {
+    if( $csv === '' )
+        return '<span class="text-muted">&ndash;</span>';
+    $render ??= fn(string $item) => htmlspecialchars($item, ENT_QUOTES, 'UTF-8');
+    return implode(', ', array_map(
+        fn(string $item) => str_starts_with($item, '-') ? '-' . $render(substr($item, 1)) : $render($item),
+        explode(',', $csv)));
 }
 
 /**
@@ -317,11 +335,13 @@ function get_reservation_usable_badge() : string {
  * @param array $reservation Reservation as returned by Client::get_reservations()
  * @param ?string $manage_disabled_reason NULL if the current user may manage reservations, otherwise the reason why not
  * @param array $viewer The logged-in user as returned by get_reservation_viewer(), to show whether they can use it
+ * @param array $node_names Names of the existing nodes, to link them; [] shows the names as text
+ * @param array $partition_names Names of the existing partitions, to link them; [] shows the names as text
  * @return string Rendered HTML
  */
-function get_reservation_details(array $reservation, ?string $manage_disabled_reason, array $viewer) : string {
+function get_reservation_details(array $reservation, ?string $manage_disabled_reason, array $viewer, array $node_names, array $partition_names) : string {
     $e = fn(string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
-    $list = fn(string $csv) => $csv === '' ? '<span class="text-muted">&ndash;</span>' : $e(str_replace(',', ', ', $csv));
+    $list = format_reservation_list(...);
     $name_url = urlencode($reservation['name']);
 
     $rows = [
@@ -329,12 +349,12 @@ function get_reservation_details(array $reservation, ?string $manage_disabled_re
         'Start'      => $e($reservation['start_time']),
         'End'        => $e($reservation['end_time']),
         'Duration'   => '<span class="monospaced">' . format_reservation_duration($reservation['start_ts'], $reservation['end_ts']) . '</span>',
-        'Nodes'      => '<span class="monospaced">' . $e($reservation['node_list']) . '</span>',
+        'Nodes'      => '<span class="monospaced">' . link_nodelist($reservation['node_list'], $node_names) . '</span>',
         'Node count' => $reservation['node_count'] ?? '<span class="text-muted">&ndash;</span>',
         'Core count' => $reservation['core_count'] ?? '<span class="text-muted">&ndash;</span>',
-        'Partition'  => $list($reservation['partition']),
-        'Users'      => $list($reservation['users']),
-        'Accounts'   => $list($reservation['accounts']),
+        'Partition'  => format_reservation_list($reservation['partition'], fn(string $p) => link_partitions($p, $partition_names)),
+        'Users'      => format_reservation_list($reservation['users'], link_user(...)),
+        'Accounts'   => format_reservation_list($reservation['accounts'], link_account(...)),
         'Groups'     => $list($reservation['groups']),
         'Features'   => $list($reservation['features']),
         'Licenses'   => $list($reservation['licenses']),
@@ -401,9 +421,11 @@ EOF;
  * @param array $reservations Reservations as returned by Client::get_reservations()
  * @param ?string $manage_disabled_reason NULL if the current user may manage reservations, otherwise the reason why not
  * @param array $viewer The logged-in user as returned by get_reservation_viewer(), to mark reservations they can use
+ * @param array $node_names Names of the existing nodes, to link them; [] shows the names as text
+ * @param array $partition_names Names of the existing partitions, to link them; [] shows the names as text
  * @return string Rendered HTML
  */
-function get_reservations(array $reservations, ?string $manage_disabled_reason, array $viewer) : string {
+function get_reservations(array $reservations, ?string $manage_disabled_reason, array $viewer, array $node_names, array $partition_names) : string {
     $count = count($reservations);
     $contents = get_reservations_info()
         . '<div class="card mb-3" id="reservation-card">'
@@ -445,12 +467,12 @@ EOF;
         $is_maint = in_array('MAINT', $res['flags'], TRUE);
 
         $partition = implode(' &middot; ', array_map(fn($part) => '<span class="text-nowrap">' . $part . '</span>', array_filter([
-            $res['partition'] !== '' ? $e($res['partition']) : NULL,
+            $res['partition'] !== '' ? link_partitions($res['partition'], $partition_names) : NULL,
             $res['node_count'] !== NULL ? $res['node_count'] . ($res['node_count'] === 1 ? ' node' : ' nodes') : NULL,
             $res['core_count'] !== NULL ? $res['core_count'] . ' cores' : NULL,
         ])));
 
-        $accounts = $res['accounts'] !== '' ? format_reservation_short_list($res['accounts']) : $none;
+        $accounts = $res['accounts'] !== '' ? format_reservation_short_list($res['accounts'], link_account(...)) : $none;
         if( $res['groups'] !== '' )
             $accounts .= ' <small class="text-muted">Groups:</small> ' . format_reservation_short_list($res['groups']);
 
@@ -465,8 +487,8 @@ EOF;
         $contents .= $tr;
         $contents .= '<td><a class="fw-semibold" href="?action=reservation&amp;name=' . $name_url . '">' . $e($res['name']) . '</a></td>';
         $contents .= '<td class="text-nowrap">' . ($res['start_ts'] !== NULL ? date('Y-m-d H:i', $res['start_ts']) : '?') . '</td>';
-        $contents .= '<td class="monospaced">' . $e($res['node_list']) . '</td>';
-        $contents .= '<td>' . ($res['users'] !== '' ? format_reservation_short_list($res['users']) : $none) . '</td>';
+        $contents .= '<td class="monospaced">' . link_nodelist($res['node_list'], $node_names, NODES_SHOWN_IN_TABLES, '?action=reservation&name=' . $name_url) . '</td>';
+        $contents .= '<td>' . ($res['users'] !== '' ? format_reservation_short_list($res['users'], link_user(...)) : $none) . '</td>';
         $contents .= '<td rowspan="2" class="reservation-flags">' . format_reservation_flags($res['flags']) . '</td>';
         $contents .= '<td rowspan="2" class="text-end"><div class="btn-group">'
             . '<a href="?action=reservation&amp;name=' . $name_url . '" class="btn btn-sm btn-outline-primary">Details</a>'

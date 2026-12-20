@@ -578,14 +578,16 @@ function _build_user_badges(array $user_breakdown, bool $is_plow, bool $has_mem,
         if (($res['gpus'.$sfx] ?? 0) > 0 && $has_gpu)
             $det[] = number_format($res['gpus'.$sfx], 0, '.', ',') . ' GPUs';
         $det_str = empty($det) ? '' : ': ' . htmlspecialchars(implode(', ', $det), ENT_QUOTES, 'UTF-8');
+        // Users that may not view the page of the user get the name without a link
+        $href = may_view_user($user) ? ' href="?action=users&amp;user_name=' . $user_e . '"' : '';
         if ($is_plow) {
             $html .= '<span class="badge plow-stripes">'
-                   . '<a href="?action=users&user_name=' . $user_e . '" class="text-reset text-decoration-none">'
+                   . '<a' . $href . ' class="text-reset text-decoration-none">'
                    . $user_e . '</a>' . $det_str . '</span>';
         } else {
             $color = _user_color($user);
             $html .= '<span class="badge" style="background-color:' . $color['hex'] . ';color:' . $color['text'] . '">'
-                   . '<a href="?action=users&user_name=' . $user_e . '" class="text-decoration-none" style="color:' . $color['text'] . '">'
+                   . '<a' . $href . ' class="text-decoration-none" style="color:' . $color['text'] . '">'
                    . $user_e . '</a>' . $det_str . '</span>';
         }
     }

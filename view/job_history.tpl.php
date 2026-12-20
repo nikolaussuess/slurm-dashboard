@@ -226,10 +226,12 @@ function get_slurmdb_filter_form(array $filter, array $accounts, array $users, a
 /**
  * Renders the job history table.
  * @param array $jobs Job array as returned by Client::get_jobs_from_slurmdb()
+ * @param array $node_names Names of the existing nodes, to link them; [] shows the names as text
+ * @param array $partition_names Names of the existing partitions, to link them; [] shows the names as text
  * @param array $filter Active filter values
  * @return string Rendered HTML
  */
-function get_filtered_jobs_from_slurmdb(array $jobs, array $filter = []) : string {
+function get_filtered_jobs_from_slurmdb(array $jobs, array $node_names, array $partition_names, array $filter = []) : string {
     // Active filter chips — JS adds the × removal buttons.
     $chip_configs = [
         // filter key => [display label, form field name, is multi-select]
@@ -299,9 +301,9 @@ EOF;
         $contents .= "<tr>";
         $contents .=    "<td>" . $job['job_id'] . "</td>";
         $contents .=    "<td class='breakable'>" . htmlspecialchars($job['job_name'], ENT_QUOTES, 'UTF-8') . "</td>";
-        $contents .=    "<td>" . htmlspecialchars($job['account'], ENT_QUOTES, 'UTF-8') . "</td>";
-        $contents .=    "<td>" . htmlspecialchars($job['partition'], ENT_QUOTES, 'UTF-8') . "</td>";
-        $contents .=    "<td>" . htmlspecialchars($job['user_name'], ENT_QUOTES, 'UTF-8') . "</td>";
+        $contents .=    "<td>" . link_account($job['account']) . "</td>";
+        $contents .=    "<td>" . link_partitions($job['partition'], $partition_names) . "</td>";
+        $contents .=    "<td>" . link_user($job['user_name']) . "</td>";
 
         $contents .=    "<td>" . \utils\get_job_state_view($job) . "</td>";
 
@@ -309,10 +311,7 @@ EOF;
         $contents .=    "<td>" . $job['time_elapsed'] . "</td>";
         $contents .=    "<td>" . $job['time_limit'] . "</td>";
 
-        // Zero-width spaces after commas let the browser wrap at natural break points
-        // without adding visible characters (works for both "a,b,c" and "n[1-5,8]").
-        $nodes_e = str_replace(',', ',&#8203;', htmlspecialchars($job['nodes'], ENT_QUOTES, 'UTF-8'));
-        $contents .=    "<td class='nodes-cell'>" . $nodes_e . "</td>";
+        $contents .=    "<td class='nodes-cell'>" . link_nodelist($job['nodes'], $node_names, NODES_SHOWN_IN_TABLES, '?action=job&job_id=' . $job['job_id']) . "</td>";
 
         $contents .= '<td><div class="btn-group">';
         $contents .= '<a href="?action=job&job_id=' . $job['job_id'] . '" class="btn btn-sm btn-outline-primary" type="button">Details</a>';

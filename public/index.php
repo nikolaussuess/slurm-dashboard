@@ -34,6 +34,7 @@ require_once __DIR__ . '/../client/utils/DependencyResolver.inc.php';
 require_once __DIR__ . '/../auth/auth.inc.php';
 require_once __DIR__ . '/../utils.inc.php';
 
+require_once __DIR__ . '/../view/links.tpl.php';
 require_once __DIR__ . '/../view/job_actions_dropdown.tpl.php';
 require_once __DIR__ . '/../view/login.tpl.php';
 require_once __DIR__ . '/../view/maintenances.tpl.php';
@@ -256,7 +257,8 @@ if( isset($_SESSION['USER']) ){
 
             $jobs = $dao->get_jobs($filter);
 
-            $contents .= \view\actions\get_slurm_queue($jobs, $exclude_p_low, $csp_nonce);
+            // Used to link nodes and partitions
+            $contents .= \view\actions\get_slurm_queue($jobs, $exclude_p_low, $dao->getNodeList(), $dao->get_partition_list(), $csp_nonce);
 
             break;
 
@@ -275,7 +277,7 @@ if( isset($_SESSION['USER']) ){
                 $users = [];
                 addError($e->get_html_message());
             }
-            // Node list is only used for the filter dropdown; degrade gracefully if slurmctld is down.
+            // Nodes and partitions are used for the filter dropdowns and links; degrade gracefully if slurmctld is down.
             try {
                 $nodes = $dao->getNodeList();
             } catch (\exceptions\RequestFailedException $e) {
@@ -302,7 +304,7 @@ if( isset($_SESSION['USER']) ){
                 }
             }
 
-            $contents .= \view\actions\get_filtered_jobs_from_slurmdb($jobs, $filter);
+            $contents .= \view\actions\get_filtered_jobs_from_slurmdb($jobs, $nodes, $partitions, $filter);
 
             break;
 
@@ -926,22 +928,12 @@ if( isset($_SESSION['USER']) ){
 
             // View / list
             if ( ! isset($_GET['account_name']) || empty($_GET['account_name'])) {
-                if ( ! \auth\current_user_is_privileged()) {
-                    http_response_code(403);
-                    $contents .= "403 Forbidden.<br>Only admins are allowed to list accounts.";
-                    break;
-                }
                 $contents .= \view\actions\get_accounts_list($dao->get_accounts(), $dao->get_account_parents());
             } else {
                 $account_name = $_GET['account_name'];
                 if ( ! \utils\is_valid_account_name($account_name)) {
                     http_response_code(400);
                     addError("Invalid account name.");
-                    break;
-                }
-                if ( ! \auth\current_user_is_privileged()) {
-                    http_response_code(403);
-                    $contents .= "403 Forbidden.";
                     break;
                 }
                 $account_data = $dao->get_account($account_name);
@@ -1214,7 +1206,7 @@ if( isset($_SESSION['USER']) ){
             // Visible to all users; only Slurm administrators can manage reservations.
             $title = 'Reservations';
 
-            $contents .= \view\actions\get_reservations($dao->get_reservations(), \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao));
+            $contents .= \view\actions\get_reservations($dao->get_reservations(), \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao), $dao->getNodeList(), $dao->get_partition_list());
             break;
 
         case 'reservation':
@@ -1223,7 +1215,7 @@ if( isset($_SESSION['USER']) ){
             if( $reservation === NULL )
                 break;
 
-            $contents .= \view\actions\get_reservation_details($reservation, \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao));
+            $contents .= \view\actions\get_reservation_details($reservation, \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao), $dao->getNodeList(), $dao->get_partition_list());
             break;
 
         case 'add-reservation':
@@ -1262,7 +1254,7 @@ if( isset($_SESSION['USER']) ){
                         \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
 
                         $title = 'Reservations';
-                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
+                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao), $dao->getNodeList(), $dao->get_partition_list());
                         break;
                     }
                     addError("Something went wrong when creating the reservation.");
@@ -1327,7 +1319,7 @@ if( isset($_SESSION['USER']) ){
                         \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
 
                         $title = 'Reservations';
-                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
+                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao), $dao->getNodeList(), $dao->get_partition_list());
                         break;
                     }
                     addError("Something went wrong when updating the reservation.");
@@ -1383,7 +1375,7 @@ if( isset($_SESSION['USER']) ){
             \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
 
             $title = 'Reservations';
-            $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
+            $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao), $dao->getNodeList(), $dao->get_partition_list());
             break;
 
         default:
@@ -1393,7 +1385,13 @@ if( isset($_SESSION['USER']) ){
     }
 
     // Show maintenance dates if there are some
-    $contents = substr_replace($contents, \view\maintenances\get_maintenances($dao->get_maintenances()), $maintenances_position, 0);
+    // Used to link the nodes; without them (slurmctld down) the names are shown as text
+    try {
+        $maintenance_node_names = $dao->getNodeList();
+    } catch (\exceptions\RequestFailedException $e) {
+        $maintenance_node_names = [];
+    }
+    $contents = substr_replace($contents, \view\maintenances\get_maintenances($dao->get_maintenances(), $maintenance_node_names), $maintenances_position, 0);
 } // endif user_is_logged_in()
 ?>
 
@@ -1444,8 +1442,7 @@ if( isset($_SESSION['USER']) ){
     if( \auth\current_user_is_privileged() )
         $nav_items['users'] = 'Users';
     $nav_items['partitions'] = 'Partitions';
-    if( \auth\current_user_is_privileged() )
-        $nav_items['accounts'] = 'Accounts';
+    $nav_items['accounts'] = 'Accounts';
     $nav_items['reservations'] = 'Reservations';
 
     // Pages without an own menu entry highlight the entry they belong to.

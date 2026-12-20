@@ -36,12 +36,14 @@ function _partition_node_link(string $node_name): string {
  * Formats a list of names, or a fallback text if the list is empty.
  * @param string[] $names Names to show.
  * @param string $empty_text Text shown if $names is empty (e.g. "all").
+ * @param ?\Closure $render Renders a name as escaped HTML, e.g. link_account(); NULL escapes it.
  * @return string Escaped HTML.
  */
-function _partition_name_list(array $names, string $empty_text): string {
+function _partition_name_list(array $names, string $empty_text, ?\Closure $render = NULL): string {
+    $render ??= fn($n) => htmlspecialchars($n, ENT_QUOTES, 'UTF-8');
     return empty($names)
         ? '<i>' . htmlspecialchars($empty_text, ENT_QUOTES, 'UTF-8') . '</i>'
-        : '<code>' . implode('</code>, <code>', array_map(fn($n) => htmlspecialchars($n, ENT_QUOTES, 'UTF-8'), $names)) . '</code>';
+        : '<code>' . implode('</code>, <code>', array_map($render, $names)) . '</code>';
 }
 
 /**
@@ -111,7 +113,7 @@ EOF;
             . '</td>'
             . '<td>' . $partition['cpus'] . '</td>'
             . '<td>' . _partition_node_state_summary($partition['node_states']) . '</td>'
-            . '<td>' . _partition_name_list($partition['allowed_accounts'], 'all') . '</td>'
+            . '<td>' . _partition_name_list($partition['allowed_accounts'], 'all', link_account(...)) . '</td>'
             . '<td>' . ($partition['max_time'] !== NULL ? _partition_minutes($partition['max_time']) : '<i>unlimited</i>') . '</td>'
             . '<td><a href="?action=partitions&partition_name=' . $name_e . '" class="btn btn-sm btn-outline-primary">Details</a></td>'
             . '</tr>';
@@ -147,7 +149,8 @@ function get_partition_view(array $partition): string {
         ['State', 'UP: jobs are accepted and started. DOWN: jobs are accepted, but not started. DRAIN: no new jobs are accepted. INACTIVE: no jobs are accepted or started.',
             htmlspecialchars(implode(', ', $partition['state']), ENT_QUOTES, 'UTF-8')],
         ['Nodes', 'Nodes of the partition, as configured in slurm.conf.', $partition['nodes'] !== ''
-            ? '<span class="monospaced">' . htmlspecialchars($partition['nodes'], ENT_QUOTES, 'UTF-8') . '</span> (' . $partition['node_count'] . ')'
+            ? '<span class="monospaced">' . link_nodelist($partition['nodes'], array_column($partition['node_states'], 'name'), NODES_SHOWN_IN_TABLES, '#partitionnodes-table')
+              . '</span> (' . $partition['node_count'] . ')'
             : '<i>none</i>'],
         ['CPUs', 'Total number of CPUs of all nodes in the partition.', $partition['cpus']],
         ['TRES', 'Trackable resources of all nodes in the partition.',
@@ -155,8 +158,8 @@ function get_partition_view(array $partition): string {
     ));
 
     $contents .= _detail_section('Access', array(
-        ['Allowed accounts', 'Only jobs of these accounts may run in the partition.', _partition_name_list($partition['allowed_accounts'], 'all')],
-        ['Denied accounts', 'Jobs of these accounts may not run in the partition.', _partition_name_list($partition['denied_accounts'], 'none')],
+        ['Allowed accounts', 'Only jobs of these accounts may run in the partition.', _partition_name_list($partition['allowed_accounts'], 'all', link_account(...))],
+        ['Denied accounts', 'Jobs of these accounts may not run in the partition.', _partition_name_list($partition['denied_accounts'], 'none', link_account(...))],
         ['Allowed groups', 'Only users of these Unix groups may submit jobs to the partition.', _partition_name_list($partition['allowed_groups'], 'all')],
         ['Allowed QOS', 'Only jobs with one of these QOS may run in the partition.', _partition_name_list($partition['allowed_qos'], 'all')],
         ['Denied QOS', 'Jobs with one of these QOS may not run in the partition.', _partition_name_list($partition['denied_qos'], 'none')],

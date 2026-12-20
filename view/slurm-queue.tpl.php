@@ -6,10 +6,12 @@ namespace view\actions;
  * Renders the full job queue page including filter controls and table.
  * @param array $jobs Job array as returned by Client::get_jobs()
  * @param bool $exclude_p_low Whether to hide p_low partition jobs or not
+ * @param array $node_names Names of the existing nodes, to link them; [] shows the names as text
+ * @param array $partition_names Names of the existing partitions, to link them; [] shows the names as text
  * @param string $nonce CSP nonce for inline scripts
  * @return string Rendered HTML
  */
-function get_slurm_queue(array $jobs, bool $exclude_p_low, string $nonce = '') : string {
+function get_slurm_queue(array $jobs, bool $exclude_p_low, array $node_names, array $partition_names, string $nonce = '') : string {
     $contents = "<h2>Jobs</h2>";
 
     // Allow to exclude jobs of partition p_low
@@ -68,9 +70,9 @@ EOF;
     }
 
     if($preferred_view === "table")
-        $contents .= get_slurm_queue_table($jobs);
+        $contents .= get_slurm_queue_table($jobs, $node_names, $partition_names);
     else
-        $contents .= get_slurm_queue_compact($jobs);
+        $contents .= get_slurm_queue_compact($jobs, $node_names, $partition_names);
 
     $valid_order_fields = ['job_id', 'user_name', 'priority', 'time_start'];
     $orderBy = in_array($_GET['orderby'] ?? '', $valid_order_fields, true) ? $_GET['orderby'] : 'job_id';
@@ -152,9 +154,11 @@ EOF;
 /**
  * Renders the job queue as a HTML table.
  * @param array $jobs Job array as returned by Client::get_jobs()
+ * @param array $node_names Names of the existing nodes, to link them; [] shows the names as text
+ * @param array $partition_names Names of the existing partitions, to link them; [] shows the names as text
  * @return string Rendered HTML
  */
-function get_slurm_queue_table(array $jobs) : string {
+function get_slurm_queue_table(array $jobs, array $node_names, array $partition_names) : string {
     $active_states = ['PENDING', 'RUNNING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED', 'REQUEUED'];
 
     $contents = <<<EOF
@@ -180,20 +184,19 @@ EOF;
     foreach( $jobs as $job ) {
 
         $job_name_e = htmlspecialchars($job['job_name'], ENT_QUOTES, 'UTF-8');
-        $partition_e = htmlspecialchars($job['partition'], ENT_QUOTES, 'UTF-8');
         $user_e     = htmlspecialchars($job['user_name'], ENT_QUOTES, 'UTF-8');
         $user_id_e  = htmlspecialchars((string)$job['user_id'], ENT_QUOTES, 'UTF-8');
         $contents .= "<tr>";
         $contents .=    "<td>" . $job['job_id'] . "</td>";
         $contents .=    "<td class='breakable'>" . $job_name_e . "</td>";
-        $contents .=    "<td>" . $partition_e . "</td>";
-        $contents .=    '<td title="' . $user_e . " (" . $user_id_e . ') ">' . $user_e . "</td>";
+        $contents .=    "<td>" . link_partitions($job['partition'], $partition_names) . "</td>";
+        $contents .=    '<td title="' . $user_e . " (" . $user_id_e . ') ">' . link_user($job['user_name']) . "</td>";
         $contents .=    "<td>" . \utils\get_job_state_view($job) . "</td>";
         $contents .=    "<td>" . $job['time_start'] . "</td>";
         $contents .=    "<td>" . $job['time_limit'] . "</td>";
         $contents .=    "<td>";
         if($job['nodes'] != '?')
-            $contents .= htmlspecialchars($job['nodes'], ENT_QUOTES, 'UTF-8');
+            $contents .= link_nodelist($job['nodes'], $node_names, NODES_SHOWN_IN_TABLES, '?action=job&job_id=' . $job['job_id']);
         else
             $contents .= '<span title="Not yet scheduled. Showing node count instead." class="node-count">' .
                 ($job['node_count'] != NULL ? $job['node_count'] : "?") . '</span>';
@@ -238,9 +241,11 @@ EOF;
 /**
  * Renders the job queue in compact view.
  * @param array $jobs Job array as returned by Client::get_jobs()
+ * @param array $node_names Names of the existing nodes, to link them; [] shows the names as text
+ * @param array $partition_names Names of the existing partitions, to link them; [] shows the names as text
  * @return string Rendered HTML
  */
-function get_slurm_queue_compact(array $jobs) : string {
+function get_slurm_queue_compact(array $jobs, array $node_names, array $partition_names) : string {
     $active_states = ['PENDING', 'RUNNING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED', 'REQUEUED'];
 
     $contents = <<<EOF
@@ -268,13 +273,12 @@ EOF;
     foreach( $jobs as $job ) {
 
         $job_name_e = htmlspecialchars($job['job_name'], ENT_QUOTES, 'UTF-8');
-        $partition_e = htmlspecialchars($job['partition'], ENT_QUOTES, 'UTF-8');
         $user_e     = htmlspecialchars($job['user_name'], ENT_QUOTES, 'UTF-8');
         $user_id_e  = htmlspecialchars((string)$job['user_id'], ENT_QUOTES, 'UTF-8');
         $contents .= "<tr>";
         $contents .=    "<td title='Job-ID'>" . $job['job_id'] . "</td>";
         $contents .=    "<td class='breakable' rowspan='2'>" . $job_name_e . "</td>";
-        $contents .=    '<td>' . $partition_e . "</td>";
+        $contents .=    '<td>' . link_partitions($job['partition'], $partition_names) . "</td>";
         $contents .=    "<td>" . $job['time_start'] . "</td>";
         $contents .=    "<td>" . \utils\get_job_state_view($job) . "</td>";
 
@@ -306,12 +310,12 @@ EOF;
     <tr>
 EOF;
         $contents .=    '<td title="Calculated job priority">' . (int)$job['priority'] . '</td>';
-        $contents .=    '<td title="' . $user_e . " (" . $user_id_e . ') ">' . $user_e . "</td>";
+        $contents .=    '<td title="' . $user_e . " (" . $user_id_e . ') ">' . link_user($job['user_name']) . "</td>";
         $contents .=    "<td>" . $job['time_limit'] . "</td>";
 
         $contents .=    "<td>";
         if($job['nodes'] != '?')
-            $contents .= htmlspecialchars($job['nodes'], ENT_QUOTES, 'UTF-8');
+            $contents .= link_nodelist($job['nodes'], $node_names, NODES_SHOWN_IN_TABLES, '?action=job&job_id=' . $job['job_id']);
         else
             $contents .= '<span title="Not yet scheduled. Showing node count instead." class="node-count">' .
                          ($job['node_count'] != NULL ? $job['node_count'] : "?") . '</span>';

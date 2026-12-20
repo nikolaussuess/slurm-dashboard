@@ -1007,3 +1007,9 @@ footer {
 .maint-date-more {
     border-style: dashed;
 }
+
+/* Link to a page the current user may not view, see link_user() */
+.link-disabled {
+    color: var(--bs-secondary-color);
+    cursor: not-allowed;
+}

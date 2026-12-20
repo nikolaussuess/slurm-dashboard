@@ -161,7 +161,7 @@ EOF;
         }
         $contents .=    "<td><ul>";
         foreach($user_arr['associations'] ?? [] as $assoc){
-            $account_e = htmlspecialchars($assoc['account'], ENT_QUOTES, 'UTF-8');
+            $account_e = link_account($assoc['account']);
             // The list contains soft-deleted associations without a marker (see above), so an association
             // is deleted if it is missing in the active list. All associations of a deleted user are deleted.
             if(!isset($active_assoc_ids[(int)$assoc['id']]))
@@ -425,7 +425,7 @@ function get_user(string $user_name, array $user_arr, array $shares) : string {
     $accounts = '';
     foreach($user_arr['associations'] as $assoc){
         $assoc_deleted = in_array('DELETED', $assoc['flags'] ?? [], TRUE);
-        $account_e     = htmlspecialchars($assoc['account'], ENT_QUOTES, 'UTF-8');
+        $account_e     = link_account($assoc['account']);
         $cluster_e     = htmlspecialchars($assoc['cluster'], ENT_QUOTES, 'UTF-8');
         // The default account is stored per cluster, but GET /user/{name} returns only ONE default:
         // the one of slurmrestd's local cluster (= CLUSTER_NAME). Only mark it on that cluster,
@@ -489,7 +489,7 @@ function get_user(string $user_name, array $user_arr, array $shares) : string {
 
     $fairshare_table = '';
     foreach($shares as $share){
-        $parent_e = htmlspecialchars($share['parent'], ENT_QUOTES, 'UTF-8');
+        $parent_e = link_account($share['parent']);
         $fairshare_table .=<<<EOF
 <tr>
     <td colspan="2">

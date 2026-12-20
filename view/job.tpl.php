@@ -38,37 +38,6 @@ function get_job_sections(array $sections) : string {
 }
 
 /**
- * Links the nodes of a nodelist to their detail pages.
- * @param string $nodelist Nodelist string from Slurm, e.g. node[01-03].
- * @param array $node_names Names of the existing nodes; other names (e.g. removed nodes) are not linked.
- * @return string Escaped HTML.
- */
-function _link_nodelist(string $nodelist, array $node_names) : string {
-    $nodes = \utils\expand_nodelist($nodelist);
-    if (empty($nodes))
-        return htmlspecialchars($nodelist, ENT_QUOTES, 'UTF-8');
-    return implode(', ', array_map(
-        fn($n) => in_array($n, $node_names, TRUE)
-            ? '<a href="?action=nodes&node_name=' . htmlspecialchars($n, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($n, ENT_QUOTES, 'UTF-8') . '</a>'
-            : htmlspecialchars($n, ENT_QUOTES, 'UTF-8'),
-        $nodes));
-}
-
-/**
- * Links the partitions of a comma-separated partition list to their detail pages.
- * @param string $partitions Comma-separated partition names.
- * @param array $partition_names Names of the existing partitions; other names are not linked.
- * @return string Escaped HTML.
- */
-function _link_partitions(string $partitions, array $partition_names) : string {
-    return implode(', ', array_map(
-        fn($p) => in_array($p, $partition_names, TRUE)
-            ? '<a href="?action=partitions&partition_name=' . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($p, ENT_QUOTES, 'UTF-8') . '</a>'
-            : htmlspecialchars($p, ENT_QUOTES, 'UTF-8'),
-        array_filter(explode(',', $partitions), fn($p) => $p !== '')));
-}
-
-/**
  * Renders the allocated and requested trackable resources (TRES) of a job.
  * @param array $tres TRES data of the job, with the optional keys 'allocated' and 'requested'
  * @return string Rendered HTML; a list without entries is shown as "none"
@@ -108,18 +77,13 @@ function get_slurm_jobinfo(array $query, array $node_names, array $partition_nam
     if( $reason_text !== NULL ){
         $job_state_text .= '(Reason: ' . htmlspecialchars($reason_text, ENT_QUOTES, 'UTF-8') . ')';
     }
-    // Note: $user can be an empty string if the user does not exist on the host where slurmrestd is running.
+    // Note: The user name can be an empty string if the user does not exist on the host where slurmrestd is running.
     if( ! empty($query['user_name']) ){
-        $user = htmlspecialchars($query['user_name'] . " (" . $query['user_id'] . ')', ENT_QUOTES, 'UTF-8');
-        $user_link = '<a href="?action=users&user_name='. htmlspecialchars($query['user_name'], ENT_QUOTES, 'UTF-8')
-                     . '" title="Note: Currently, only admins can view this user details.">'
-                     .         $user
-                     . '</a>';
+        $user_link = link_user($query['user_name'], $query['user_name'] . " (" . $query['user_id'] . ')');
     }
     else {
         // We did not get a username, so display the user id only ...
-        $user = $query['user_id'];
-        $user_link = $user;
+        $user_link = (int)$query['user_id'];
     }
 
     $group = htmlspecialchars($query['group_name'] . " (" . $query['group_id'] . ')', ENT_QUOTES, 'UTF-8');
@@ -130,22 +94,22 @@ function get_slurm_jobinfo(array $query, array $node_names, array $partition_nam
     $templateBuilder->setParam("JOBNAME",           htmlspecialchars($query['job_name'], ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("USER",              $user_link                          );
     $templateBuilder->setParam("GROUP",             $group                              );
-    $templateBuilder->setParam("ACCOUNT",           htmlspecialchars($query['account'], ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("PARTITIONS",        _link_partitions($query['partition'], $partition_names));
+    $templateBuilder->setParam("ACCOUNT",           link_account($query['account']));
+    $templateBuilder->setParam("PARTITIONS",        link_partitions($query['partition'], $partition_names));
     $templateBuilder->setParam("PRIORITY",    isset($query['priority']) ? (int)$query['priority'] : '');
     $templateBuilder->setParam("SUBMIT_LINE",       htmlspecialchars($query['submit_line'] ?? "", ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("WORKING_DIRECTORY", htmlspecialchars($query['working_directory'] ?? "", ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("COMMENT",           htmlspecialchars($query['comment'] ?? '', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("EXIT_CODE",         htmlspecialchars($query['exit_code'] ?? '', ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("SCHEDNODES",  _link_nodelist($query['scheduled_nodes'] ?? '', $node_names));
-    $templateBuilder->setParam("REQNODES",    _link_nodelist($query['required_nodes'] ?? '', $node_names));
-    $templateBuilder->setParam("EXCLUDED_NODES", _link_nodelist($query['excluded_nodes'] ?? '', $node_names));
-    $templateBuilder->setParam("NODES",             _link_nodelist($query['nodes'], $node_names));
+    $templateBuilder->setParam("SCHEDNODES",  link_nodelist($query['scheduled_nodes'] ?? '', $node_names));
+    $templateBuilder->setParam("REQNODES",    link_nodelist($query['required_nodes'] ?? '', $node_names));
+    $templateBuilder->setParam("EXCLUDED_NODES", link_nodelist($query['excluded_nodes'] ?? '', $node_names));
+    $templateBuilder->setParam("NODES",             link_nodelist($query['nodes'], $node_names));
     $templateBuilder->setParam("QOS",               htmlspecialchars($query['qos'] ?? '', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("NICE",              isset($query['nice']) ? (int)$query['nice'] : '');
     $templateBuilder->setParam("CONTAINER",         htmlspecialchars($query['container'] ?? '', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("CONTAINER_ID",      htmlspecialchars($query['container_id'] ?? "", ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("ALLOCATING_NODE",   htmlspecialchars($query['allocating_node'] ?? "", ENT_QUOTES, 'UTF-8'));
+    $templateBuilder->setParam("ALLOCATING_NODE",   link_nodelist($query['allocating_node'] ?? '', $node_names));
     $templateBuilder->setParam("FLAGS",             implode('<br>', array_map(fn($f) => htmlspecialchars($f, ENT_QUOTES, 'UTF-8'), $query['flags'])));
     $templateBuilder->setParam("CORES_PER_SOCKET",  $query['cores_per_socket'] ?? '' );
     $templateBuilder->setParam("CPUS_PER_TASK",     $query['cpus_per_task'] ?? '' );
@@ -198,16 +162,16 @@ function get_slurmdb_jobinfo(array $query, array $node_names, array $partition_n
     $templateBuilder = new TemplateLoader("jobinfo_slurmdb.html");
     $templateBuilder->setParam("JOBID",             $query['job_id']);
     $templateBuilder->setParam("JOBNAME",           htmlspecialchars($query['job_name'], ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("USER",              htmlspecialchars($query['user_name'], ENT_QUOTES, 'UTF-8'));
+    $templateBuilder->setParam("USER",              link_user($query['user_name']));
     $templateBuilder->setParam("GROUP",             htmlspecialchars($query['group_name'], ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("ACCOUNT",           htmlspecialchars($query['account'], ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("PARTITIONS",        _link_partitions($query['partition'], $partition_names));
+    $templateBuilder->setParam("ACCOUNT",           link_account($query['account']));
+    $templateBuilder->setParam("PARTITIONS",        link_partitions($query['partition'], $partition_names));
     $templateBuilder->setParam("PRIORITY",          isset($query['priority']) ? (int)$query['priority'] : '');
     $templateBuilder->setParam("SUBMIT_LINE",       htmlspecialchars($query['submit_line'] ?? '', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("WORKING_DIRECTORY", htmlspecialchars($query['working_directory'] ?? "", ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("COMMENT",           $comment);
     $templateBuilder->setParam("EXIT_CODE",         htmlspecialchars($query['exit_code'] ?? '', ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("NODES",             _link_nodelist($query['nodes'], $node_names));
+    $templateBuilder->setParam("NODES",             link_nodelist($query['nodes'], $node_names));
     $templateBuilder->setParam("QOS",               htmlspecialchars($query['qos'] ?? '', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("CONTAINER",         htmlspecialchars($query['container'] ?? '', ENT_QUOTES, 'UTF-8'));
     $escaped_flags = array_map(fn($f) => htmlspecialchars($f, ENT_QUOTES, 'UTF-8'), $flags);

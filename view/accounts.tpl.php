@@ -87,7 +87,7 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
 
     $desc_e   = htmlspecialchars($account_arr['description'] ?? '', ENT_QUOTES, 'UTF-8');
     $org_e    = htmlspecialchars($account_arr['organization'] ?? '', ENT_QUOTES, 'UTF-8');
-    $parent_e = htmlspecialchars($root_assoc['parent_account'] ?? '', ENT_QUOTES, 'UTF-8');
+    $parent_e = link_account($root_assoc['parent_account'] ?? '');
 
     $contents .= '<table class="table table-bordered mt-3" style="max-width: 600px">';
     $contents .= '<tr><th>Name</th><td><code>' . $name_e . '</code></td></tr>';
@@ -109,11 +109,7 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
     // Coordinators
     $coordinators = $account_arr['coordinators'] ?? [];
     if (!empty($coordinators)) {
-        $coord_names = array_map(
-            fn($c) => htmlspecialchars($c, ENT_QUOTES, 'UTF-8'),
-            $coordinators
-        );
-        $contents .= '<tr><th>Coordinators</th><td>' . implode(', ', $coord_names) . '</td></tr>';
+        $contents .= '<tr><th>Coordinators</th><td>' . implode(', ', array_map(link_user(...), $coordinators)) . '</td></tr>';
     } else {
         $contents .= '<tr><th>Coordinators</th><td><i>–</i></td></tr>';
     }
@@ -162,8 +158,7 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
     } else {
         $contents .= '<ul>';
         foreach ($account_users as $user) {
-            $user_e    = htmlspecialchars($user, ENT_QUOTES, 'UTF-8');
-            $contents .= '<li><a href="?action=users&user_name=' . $user_e . '">' . $user_e . '</a></li>';
+            $contents .= '<li>' . link_user($user) . '</li>';
         }
         $contents .= '</ul>';
     }

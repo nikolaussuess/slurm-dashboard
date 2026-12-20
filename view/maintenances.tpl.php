@@ -155,9 +155,10 @@ function render_occurrence_badge(int $start, int $end, int $now) : string {
  * The banner is collapsed and only shows the next maintenance; the details list every maintenance with its
  * pattern (if repeated) and its dates in this period.
  * @param array $maintenances Maintenance reservations as returned by Client::get_maintenances()
+ * @param array $node_names Names of the existing nodes, to link them in the details; [] shows the names as text
  * @return string Rendered HTML; empty if there is no maintenance within the next month
  */
-function get_maintenances(array $maintenances) : string {
+function get_maintenances(array $maintenances, array $node_names) : string {
     $now = time();
     $until = (new DateTime('@' . $now))->setTimezone(new DateTimeZone(date_default_timezone_get()))->modify('+1 month')->getTimestamp();
 
@@ -182,7 +183,11 @@ function get_maintenances(array $maintenances) : string {
             $when = ucfirst(format_repetition_pattern($maintenance, $repetition));
         }
 
-        $html = '<li><strong>' . $when . '</strong>: Node(s) ' . $nodes;
+        // The summary in the toggle button cannot contain links, so only the details link the nodes
+        $html = '<li><strong>' . $when . '</strong>: Node(s) ' . ($maintenance['node_list'] !== ''
+            ? '<span class="monospaced">' . \view\actions\link_nodelist($maintenance['node_list'], $node_names, \view\actions\NODES_SHOWN_IN_TABLES,
+                  '?action=reservation&name=' . urlencode($maintenance['name'])) . '</span>'
+            : $nodes);
         if( $repetition !== NULL ) {
             $html .= '<div class="maint-dates">';
             foreach( array_slice($occurrences, 0, MAX_LISTED_OCCURRENCES) as [$start, $end] ) {

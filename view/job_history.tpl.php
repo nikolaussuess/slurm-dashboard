@@ -323,7 +323,7 @@ EOF;
         // $job['user_name'] may be empty if the user does not exist on slurmrestd host —
         // in this case the configuration does not allow to determine the user name.
         if (\client\utils\jwt\JwtAuthentication::is_supported() && !empty(array_intersect($job['job_state'], $active_states)) && !empty($job['user_name']) && (\auth\current_user_is_admin() || $job['user_name'] === $_SESSION['USER']))
-            $contents .= render_job_action_dropdown($job['job_id'], FALSE);
+            $contents .= render_job_action_dropdown($job['job_id'], FALSE, '', get_job_hold_action($job));
         elseif (!\client\utils\jwt\JwtAuthentication::is_supported() || empty($job['user_name']))
             $contents .= render_job_action_dropdown($job['job_id'], TRUE, 'This feature is not supported by the current configuration.');
         elseif (empty(array_intersect($job['job_state'], $active_states)))

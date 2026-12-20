@@ -501,6 +501,14 @@ interface Client{
     function cancel_job(string|int $job_id) : bool;
 
     /**
+     * Hold or release a pending job.
+     * @param string|int $job_id ID of the job to hold or release.
+     * @param bool $hold TRUE to hold the job, FALSE to release it.
+     * @return bool TRUE if the operation succeeded, FALSE otherwise.
+     */
+    function set_job_hold(string|int $job_id, bool $hold) : bool;
+
+    /**
      * Update job properties (e.g. time limit, nice value, comment).
      * @param array $job_data Job data array including job_id and fields to update.
      * @return bool TRUE if the update succeeded, FALSE otherwise.

@@ -1188,6 +1188,16 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
+    function set_job_hold(string|int $job_id, bool $hold) : bool {
+        // slurmctld sets the priority to 0 on hold and recalculates it on release.
+        $json = RequestFactory::newRequest()
+            ->request_post_json("job/" . $job_id, 'slurm', static::api_version, array('hold' => $hold));
+        log_errors_and_warnings_in_slurmrestd_response($json, "POST /job/$job_id (hold=" . ($hold ? 'true' : 'false') . "): errors: ");
+        \utils\show_errors($json, TRUE, TRUE);
+        return empty($json['errors']);
+    }
+
+    /** @inheritDoc */
     function update_job(array $job_data) : bool{
         if(isset($job_data['time_limit']) && (
             !isset($job_data['time_limit']['infinite']) && !isset($job_data['time_limit']['set']) ||

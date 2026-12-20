@@ -981,6 +981,170 @@ if( isset($_SESSION['USER']) ){
             }
             break;
 
+        case 'hold-job':
+        case 'release-job':
+            $hold = $action === 'hold-job';
+            $verb = $hold ? 'Hold' : 'Release';
+            $title = "$verb job";
+
+            if( ! \client\utils\jwt\JwtAuthentication::is_supported() ){
+                http_response_code(503); // Service unavailable
+                addError("Holding and releasing jobs is currently not supported by the configuration.<br>" .
+                    "If you are an administrator: You have to enable JWT authentication in order to use this feature.");
+                break;
+            }
+
+            if(! isset($_GET['job_id']) || !ctype_digit($_GET['job_id'])){
+                http_response_code(400); // Bad request
+                addError("No job id provided or job id is not a valid number.");
+                break;
+            }
+
+            $job_id = (int)$_GET['job_id'];
+            $job_data = $dao->get_job($job_id);
+
+            if($job_data === NULL){
+                http_response_code(404); // Not found
+                addError("Job " . $job_id . " not in active queue any more.");
+                break;
+            }
+
+            if( ! \auth\current_user_is_admin() && $job_data['user_name'] !== $_SESSION['USER'] ){
+                http_response_code(403); // Forbidden
+                addError(
+                    "The job belongs to user " . htmlspecialchars($job_data['user_name'], ENT_QUOTES, 'UTF-8') . " but current user is "
+                    . htmlspecialchars($_SESSION['USER'], ENT_QUOTES, 'UTF-8') . ". Since you are not an administrator, you can only hold or release your own jobs."
+                );
+                break;
+            }
+
+            // Only pending jobs can be held, and only held jobs can be released.
+            if( \view\actions\get_job_hold_action($job_data) !== strtolower($verb) ){
+                http_response_code(409); // Conflict
+                if( $hold )
+                    addError("Job " . $job_id . " cannot be held: only pending jobs that are not held yet can be held.");
+                elseif( ($job_data['state_reason'] ?? NULL) === 'JobHeldAdmin' )
+                    addError("Job " . $job_id . " was held by an administrator and can only be released by an administrator.");
+                else
+                    addError("Job " . $job_id . " cannot be released because it is not held.");
+                break;
+            }
+
+            if(! isset($_GET['do']) || $_GET['do'] !== "perform") {
+                $templateBuilder = new TemplateLoader("modal_job_hold.html");
+                $templateBuilder->setParam("ACTION", $action);
+                $templateBuilder->setParam("VERB", $verb);
+                $templateBuilder->setParam("VERB_LOWER", strtolower($verb));
+                $templateBuilder->setParam("JOBID", $job_id);
+                $templateBuilder->setParam("JOBNAME", htmlspecialchars($job_data['job_name'], ENT_QUOTES, 'UTF-8'));
+                $templateBuilder->setParam("EXPLANATION", $hold
+                    ? "A held job stays in the queue but will not be started until it is released."
+                    : "The job will be scheduled again according to its priority.");
+                $templateBuilder->setParam("CSRF_TOKEN", \auth\get_csrf_token());
+                $contents .= $templateBuilder->build();
+                break;
+            }
+
+            if (!isset($_POST['csrf_token']) || !\auth\validate_csrf_token($_POST['csrf_token'])) {
+                http_response_code(403);
+                addError("Invalid request (CSRF token mismatch).");
+                log_msg("CSRF token mismatch on action '$action' for '{$_SESSION['USER']}' from " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                    LOG_WARNING, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+                break;
+            }
+            if( $dao->set_job_hold($job_id, $hold) ) {
+                addSuccess("Job " . $job_id . ($hold ? " held." : " released."));
+                log_msg("User '{$_SESSION['USER']}' " . ($hold ? "held" : "released") . " job $job_id",
+                    LOG_INFO, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+            }
+            else {
+                addError("Something went wrong when " . ($hold ? "holding" : "releasing") . " job " . $job_id);
+            }
+            $cache = \cache\CacheWrapper::getInstance();
+            $cache->delete("slurm/" . $dao::api_version . "/jobs"); // Delete cached entry because we KNOW that it has changed.
+            $cache->delete("slurm/" . $dao::api_version . "/job/" . $job_id); // Delete cached entry because we KNOW that it has changed.
+            $contents .= \view\actions\get_slurm_queue($dao->get_jobs(), FALSE, $csp_nonce);
+            break;
+
+        case 'cancel-my-jobs':
+            $title = "Cancel all my jobs";
+
+            if( ! \client\utils\jwt\JwtAuthentication::is_supported() ){
+                http_response_code(503); // Service unavailable
+                addError("Cancelling jobs is currently not supported by the configuration.<br>" .
+                    "If you are an administrator: You have to enable JWT authentication in order to use this feature.");
+                break;
+            }
+
+            $own_jobs = \view\actions\get_own_active_jobs($dao->get_jobs());
+
+            if(! isset($_GET['do']) || $_GET['do'] !== "cancel") {
+                if( empty($own_jobs) ){
+                    addError("You do not have any active jobs.");
+                    $contents .= \view\actions\get_slurm_queue($dao->get_jobs(), FALSE, $csp_nonce);
+                    break;
+                }
+                $job_rows = '';
+                $job_id_inputs = '';
+                foreach ($own_jobs as $job) {
+                    $job_rows .= '<tr><td>' . (int)$job['job_id'] . '</td>'
+                        . '<td>' . \utils\get_job_state_view($job) . '</td>'
+                        . '<td class="breakable">' . htmlspecialchars($job['job_name'], ENT_QUOTES, 'UTF-8') . '</td></tr>';
+                    $job_id_inputs .= '<input type="hidden" name="job_ids[]" value="' . (int)$job['job_id'] . '">';
+                }
+                $templateBuilder = new TemplateLoader("modal_cancel_my_jobs.html");
+                $templateBuilder->setParam("COUNT", count($own_jobs));
+                $templateBuilder->setParam("JOB_ROWS", $job_rows);
+                $templateBuilder->setParam("JOB_ID_INPUTS", $job_id_inputs);
+                $templateBuilder->setParam("CSRF_TOKEN", \auth\get_csrf_token());
+                $contents .= $templateBuilder->build();
+                break;
+            }
+
+            if (!isset($_POST['csrf_token']) || !\auth\validate_csrf_token($_POST['csrf_token'])) {
+                http_response_code(403);
+                addError("Invalid request (CSRF token mismatch).");
+                log_msg("CSRF token mismatch on action 'cancel-my-jobs' for '{$_SESSION['USER']}' from " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                    LOG_WARNING, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+                break;
+            }
+            if( !isset($_POST['job_ids']) || !is_array($_POST['job_ids']) ){
+                http_response_code(400); // Bad request
+                addError("No job ids provided.");
+                break;
+            }
+
+            // Only cancel jobs that were confirmed in the dialog AND still belong to the user and are active.
+            // Jobs submitted after the dialog was shown are not cancelled.
+            $confirmed_ids = array_map('intval', array_filter($_POST['job_ids'], fn($id) => is_string($id) && ctype_digit($id)));
+            $cancelled = [];
+            $failed = [];
+            foreach ($own_jobs as $job) {
+                if( !in_array((int)$job['job_id'], $confirmed_ids, TRUE) )
+                    continue;
+                if( $dao->cancel_job($job['job_id']) )
+                    $cancelled[] = $job['job_id'];
+                else
+                    $failed[] = $job['job_id'];
+            }
+
+            if( !empty($cancelled) ){
+                addSuccess(count($cancelled) . " jobs cancelled: " . implode(', ', $cancelled));
+                log_msg("User '{$_SESSION['USER']}' cancelled all own jobs: " . implode(', ', $cancelled),
+                    LOG_INFO, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+            }
+            if( !empty($failed) )
+                addError("Something went wrong when cancelling the jobs " . implode(', ', $failed));
+            if( empty($cancelled) && empty($failed) )
+                addError("None of the confirmed jobs is active any more.");
+
+            $cache = \cache\CacheWrapper::getInstance();
+            $cache->delete("slurm/" . $dao::api_version . "/jobs"); // Delete cached entry because we KNOW that it has changed.
+            foreach (array_merge($cancelled, $failed) as $job_id)
+                $cache->delete("slurm/" . $dao::api_version . "/job/" . $job_id);
+            $contents .= \view\actions\get_slurm_queue($dao->get_jobs(), FALSE, $csp_nonce);
+            break;
+
         case 'edit-job':
             $title = "Edit job";
 
@@ -1409,7 +1573,8 @@ if( isset($_SESSION['USER']) ){
     // $action is not a string for requests like ?action[]=x.
     $current_action = is_string($action ?? NULL) ? $action : '';
     $nav_active = [
-        'job' => 'jobs', 'cancel-job' => 'jobs', 'edit-job' => 'jobs', 'node-set-state' => 'usage',
+        'job' => 'jobs', 'cancel-job' => 'jobs', 'edit-job' => 'jobs', 'hold-job' => 'jobs',
+        'release-job' => 'jobs', 'cancel-my-jobs' => 'jobs', 'node-set-state' => 'usage',
         'add-reservation' => 'reservations', 'edit-reservation' => 'reservations',
         'delete-reservation' => 'reservations', 'reservation' => 'reservations'
     ][$current_action] ?? $current_action;

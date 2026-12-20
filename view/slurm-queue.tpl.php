@@ -3,6 +3,38 @@
 namespace view\actions;
 
 /**
+ * Filters the jobs of the current user that are still active (and can hence be cancelled).
+ * @param array $jobs Job array as returned by Client::get_jobs()
+ * @return array The active jobs of the current user, in the same format as $jobs
+ */
+function get_own_active_jobs(array $jobs) : array {
+    $active_states = ['PENDING', 'RUNNING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED', 'REQUEUED'];
+    return array_values(array_filter($jobs, fn($job) =>
+        $job['user_name'] === $_SESSION['USER'] && !empty(array_intersect($job['job_state'], $active_states))
+    ));
+}
+
+/**
+ * Renders the "Cancel all my jobs" button for the header of the action column.
+ * The button is always shown, but disabled (with a tooltip) if it cannot be used.
+ * @param array $jobs Job array as returned by Client::get_jobs()
+ * @return string Rendered HTML; a disabled button if JWT is not supported or the current user has no active jobs
+ */
+function render_cancel_my_jobs_button(array $jobs) : string {
+    $label = 'Cancel all <em>my</em> jobs';
+    if (!\client\utils\jwt\JwtAuthentication::is_supported()) {
+        $tooltip = 'This feature is not supported by the current configuration.';
+    } elseif (empty(get_own_active_jobs($jobs))) {
+        $tooltip = 'You do not have any active jobs.';
+    } else {
+        return '<a href="?action=cancel-my-jobs" class="btn btn-sm btn-outline-danger text-nowrap">' . $label . '</a>';
+    }
+    // Disabled elements do not fire mouse events, so the tooltip is attached to a wrapper.
+    return '<span class="d-inline-block" tabindex="0" data-bs-toggle="tooltip" title="' . $tooltip . '">'
+         . '<a class="btn btn-sm btn-outline-danger text-nowrap disabled" aria-disabled="true">' . $label . '</a></span>';
+}
+
+/**
  * Renders the full job queue page including filter controls and table.
  * @param array $jobs Job array as returned by Client::get_jobs()
  * @param bool $exclude_p_low Whether to hide p_low partition jobs or not
@@ -155,6 +187,7 @@ EOF;
  * @return string Rendered HTML
  */
 function get_slurm_queue_table(array $jobs) : string {
+    $cancel_my_jobs_button = render_cancel_my_jobs_button($jobs);
     $active_states = ['PENDING', 'RUNNING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED', 'REQUEUED'];
 
     $contents = <<<EOF
@@ -171,7 +204,7 @@ function get_slurm_queue_table(array $jobs) : string {
                 <th>Time limit</th>
                 <th>Nodelist</th>
                 <th title="Calculated priority">PR</th>
-                <th></th>
+                <th>{$cancel_my_jobs_button}</th>
             </tr>
         </thead>
         <tbody>
@@ -212,7 +245,7 @@ EOF;
         // $job['user_name'] may be empty if the user does not exist on slurmrestd host —
         // in this case the configuration does not allow to determine the user name.
         if (\client\utils\jwt\JwtAuthentication::is_supported() && !empty(array_intersect($job['job_state'], $active_states)) && !empty($job['user_name']) && (\auth\current_user_is_admin() || $job['user_name'] === $_SESSION['USER']))
-            $contents .= render_job_action_dropdown($job['job_id'], FALSE);
+            $contents .= render_job_action_dropdown($job['job_id'], FALSE, '', get_job_hold_action($job));
         elseif (!\client\utils\jwt\JwtAuthentication::is_supported() || empty($job['user_name']))
             $contents .= render_job_action_dropdown($job['job_id'], TRUE, 'This feature is not supported by the current configuration.');
         elseif (empty(array_intersect($job['job_state'], $active_states)))
@@ -241,6 +274,7 @@ EOF;
  * @return string Rendered HTML
  */
 function get_slurm_queue_compact(array $jobs) : string {
+    $cancel_my_jobs_button = render_cancel_my_jobs_button($jobs);
     $active_states = ['PENDING', 'RUNNING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED', 'REQUEUED'];
 
     $contents = <<<EOF
@@ -253,7 +287,7 @@ function get_slurm_queue_compact(array $jobs) : string {
                 <th>Partition</th>
                 <th>Start time</th>
                 <th>State</th>
-                <th rowspan="2"></th>
+                <th rowspan="2" class="align-middle">{$cancel_my_jobs_button}</th>
             </tr>
             <tr>
                 <th>Priority</th>
@@ -291,7 +325,7 @@ EOF;
         // $job['user_name'] may be empty if the user does not exist on slurmrestd host —
         // in this case the configuration does not allow to determine the user name.
         if (\client\utils\jwt\JwtAuthentication::is_supported() && !empty(array_intersect($job['job_state'], $active_states)) && !empty($job['user_name']) && (\auth\current_user_is_admin() || $job['user_name'] === $_SESSION['USER']))
-            $contents .= render_job_action_dropdown($job['job_id'], FALSE);
+            $contents .= render_job_action_dropdown($job['job_id'], FALSE, '', get_job_hold_action($job));
         elseif (!\client\utils\jwt\JwtAuthentication::is_supported() || empty($job['user_name']))
             $contents .= render_job_action_dropdown($job['job_id'], TRUE, 'This feature is not supported by the current configuration.');
         elseif (empty(array_intersect($job['job_state'], $active_states)))

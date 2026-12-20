@@ -32,6 +32,7 @@ However, any slurm version `>= 23.11.x` should work. If you encounter any issues
 - Allow administrators to cancel any jobs (requires JWT).
 - Allow users to cancel their own jobs (requires JWT).
 - Allow users to edit their own jobs and allow admins to edit all jobs (requires JWT).
+- Allow users to hold/release their own pending jobs and to cancel all their jobs at once; admins may hold/release all jobs (requires JWT).
 - Allow administrators to `DRAIN` or undrain nodes (requires JWT).
 - List reservations for all users, and allow administrators to add, edit and delete them, including maintenances (requires JWT and REST API v0.0.43).
 

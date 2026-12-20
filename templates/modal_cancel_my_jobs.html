@@ -1,0 +1,28 @@
+<div class="modal" tabindex="-1" role="dialog" aria-hidden="false" style="display: block">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Cancel all my jobs</h5>
+            </div>
+            <div class="modal-body">
+                <p><strong>Do you really want to cancel the following {{COUNT}} jobs?</strong></p>
+                <table class="table table-sm">
+                    <thead>
+                        <tr><th>Job ID</th><th>State</th><th>Name</th></tr>
+                    </thead>
+                    <tbody>
+                        {{JOB_ROWS}}
+                    </tbody>
+                </table>
+            </div>
+            <div class="modal-footer">
+                <form method="post" action="?action=cancel-my-jobs&do=cancel" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
+                    {{JOB_ID_INPUTS}}
+                    <button type="submit" class="btn btn-danger">Cancel {{COUNT}} jobs</button>
+                </form>
+                <a href="?action=jobs" type="button" class="btn btn-secondary" data-dismiss="modal">Close</a>
+            </div>
+        </div>
+    </div>
+</div>

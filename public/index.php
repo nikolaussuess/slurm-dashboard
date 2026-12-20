@@ -42,6 +42,7 @@ require_once __DIR__ . '/../view/job.tpl.php';
 require_once __DIR__ . '/../view/slurm-queue.tpl.php';
 require_once __DIR__ . '/../view/job_history.tpl.php';
 require_once __DIR__ . '/../view/users.tpl.php';
+require_once __DIR__ . '/../view/reservations.tpl.php';
 require_once __DIR__ . '/../exceptions/ValidationException.inc.php';
 
 $dao = \client\ClientFactory::newClient();
@@ -117,10 +118,9 @@ if( isset($_SESSION['USER']) ){
     $action = $_GET['action'] ?? "usage";
     if( $action == "login") $action = "usage";
 
-    // Show maintenance dates if there are some
-    $maintenances = $dao->get_maintenances();
-    $contents .= \view\maintenances\get_maintenances($maintenances);
-    // END of maintenance
+    // The maintenance banner is inserted here after the action has run, so that it already
+    // reflects reservations that the action has just created, changed or deleted.
+    $maintenances_position = strlen($contents);
 
     switch($action){
 
@@ -576,11 +576,190 @@ if( isset($_SESSION['USER']) ){
             );
             break;
 
+        case 'reservations':
+            // Visible to all users; only Slurm administrators can manage reservations.
+            $title = 'Reservations';
+
+            $contents .= \view\actions\get_reservations($dao->get_reservations(), \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao));
+            break;
+
+        case 'reservation':
+            $title = 'Reservation';
+            $reservation = \view\actions\get_requested_reservation($dao);
+            if( $reservation === NULL )
+                break;
+
+            $contents .= \view\actions\get_reservation_details($reservation, \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao));
+            break;
+
+        case 'add-reservation':
+            $title = 'Add reservation';
+
+            if( ! \auth\current_user_is_privileged() ){
+                http_response_code(403);
+                addError("Only admins are allowed to perform this action!");
+                break;
+            }
+            $disabled_reason = \view\actions\get_manage_reservations_disabled_reason($dao);
+            if( $disabled_reason !== NULL ){
+                http_response_code(\auth\current_user_is_admin() ? 503 : 403);
+                addError(htmlspecialchars($disabled_reason, ENT_QUOTES, 'UTF-8'));
+                break;
+            }
+
+            $form_values = array();
+            if( isset($_GET['do']) && $_GET['do'] === 'create' ){
+                if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !\auth\validate_csrf_token($_POST['csrf_token'])) {
+                    http_response_code(403);
+                    addError("Invalid request (CSRF token mismatch).");
+                    log_msg("CSRF token mismatch on action 'add-reservation' for '{$_SESSION['USER']}' from " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                        LOG_WARNING, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+                    break;
+                }
+
+                $evaluation = \view\actions\get_reservation_form_evaluation();
+                $form_values = $evaluation['values'];
+                if( $evaluation['reservation'] !== NULL ){
+                    if( $dao->create_reservation($evaluation['reservation']) ){
+                        addSuccess("Reservation <kbd>" . htmlspecialchars($form_values['name'], ENT_QUOTES, 'UTF-8') . "</kbd> created.");
+                        log_msg("Admin '{$_SESSION['USER']}' created reservation '{$form_values['name']}'",
+                            LOG_INFO, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+                        // Delete cached entry because we KNOW that it has changed.
+                        \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
+
+                        $title = 'Reservations';
+                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
+                        break;
+                    }
+                    addError("Something went wrong when creating the reservation.");
+                }
+                http_response_code(400);
+            }
+
+            // Lists are only used for the form; degrade gracefully if they are unavailable.
+            try {
+                $users = $dao->get_users_list();
+            } catch (\exceptions\RequestFailedException $e) {
+                $users = [];
+                addError($e->get_html_message());
+            }
+            try {
+                $partitions = $dao->get_partition_list();
+            } catch (\exceptions\RequestFailedException $e) {
+                $partitions = [];
+                addError($e->get_html_message());
+            }
+            $contents .= \view\actions\get_reservation_form($form_values, $users, $dao->get_account_list(), $partitions);
+            break;
+
+        case 'edit-reservation':
+            $title = 'Change reservation time';
+
+            if( ! \auth\current_user_is_privileged() ){
+                http_response_code(403);
+                addError("Only admins are allowed to perform this action!");
+                break;
+            }
+            $disabled_reason = \view\actions\get_manage_reservations_disabled_reason($dao);
+            if( $disabled_reason !== NULL ){
+                http_response_code(\auth\current_user_is_admin() ? 503 : 403);
+                addError(htmlspecialchars($disabled_reason, ENT_QUOTES, 'UTF-8'));
+                break;
+            }
+
+            $reservation = \view\actions\get_requested_reservation($dao);
+            if( $reservation === NULL )
+                break;
+            $reservation_name = $reservation['name'];
+
+            $form_values = array();
+            if( isset($_GET['do']) && $_GET['do'] === 'update' ){
+                if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !\auth\validate_csrf_token($_POST['csrf_token'])) {
+                    http_response_code(403);
+                    addError("Invalid request (CSRF token mismatch).");
+                    log_msg("CSRF token mismatch on action 'edit-reservation' for '{$_SESSION['USER']}' from " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                        LOG_WARNING, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+                    break;
+                }
+
+                $evaluation = \view\actions\get_edit_reservation_form_evaluation($reservation);
+                $form_values = $evaluation['values'];
+                if( $evaluation['changes'] !== NULL ){
+                    if( $dao->update_reservation($reservation_name, $evaluation['changes']) ){
+                        addSuccess("Reservation <kbd>" . htmlspecialchars($reservation_name, ENT_QUOTES, 'UTF-8') . "</kbd> updated.");
+                        log_msg("Admin '{$_SESSION['USER']}' changed the time window of reservation '$reservation_name' to " . json_encode($evaluation['changes']),
+                            LOG_INFO, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+                        // Delete cached entry because we KNOW that it has changed.
+                        \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
+
+                        $title = 'Reservations';
+                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
+                        break;
+                    }
+                    addError("Something went wrong when updating the reservation.");
+                }
+                http_response_code(400);
+            }
+
+            $contents .= \view\actions\get_edit_reservation_form($reservation, $form_values);
+            break;
+
+        case 'delete-reservation':
+            $title = 'Delete reservation';
+
+            if( ! \auth\current_user_is_privileged() ){
+                http_response_code(403);
+                addError("Only admins are allowed to perform this action!");
+                break;
+            }
+            $disabled_reason = \view\actions\get_manage_reservations_disabled_reason($dao);
+            if( $disabled_reason !== NULL ){
+                http_response_code(\auth\current_user_is_admin() ? 503 : 403);
+                addError(htmlspecialchars($disabled_reason, ENT_QUOTES, 'UTF-8'));
+                break;
+            }
+
+            $reservation = \view\actions\get_requested_reservation($dao);
+            if( $reservation === NULL )
+                break;
+            $reservation_name = $reservation['name'];
+
+            if( ! isset($_GET['do']) || $_GET['do'] !== 'delete' ){
+                $contents .= \view\actions\get_delete_reservation_modal($reservation);
+                break;
+            }
+
+            if (!isset($_POST['csrf_token']) || !is_string($_POST['csrf_token']) || !\auth\validate_csrf_token($_POST['csrf_token'])) {
+                http_response_code(403);
+                addError("Invalid request (CSRF token mismatch).");
+                log_msg("CSRF token mismatch on action 'delete-reservation' for '{$_SESSION['USER']}' from " . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'),
+                    LOG_WARNING, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+                break;
+            }
+
+            if( $dao->delete_reservation($reservation_name) ){
+                addSuccess("Reservation <kbd>" . htmlspecialchars($reservation_name, ENT_QUOTES, 'UTF-8') . "</kbd> deleted.");
+                log_msg("Admin '{$_SESSION['USER']}' deleted reservation '$reservation_name'",
+                    LOG_INFO, LOG_MODE_PHP|LOG_MODE_SYSLOG);
+            }
+            else {
+                addError("Something went wrong when deleting the reservation.");
+            }
+            // Delete cached entry because we KNOW that it has changed.
+            \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
+
+            $title = 'Reservations';
+            $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
+            break;
+
         default:
             http_response_code(404);
             $title = '404 Not Found';
             $contents .= "404 Not Found.";
     }
+
+    // Show maintenance dates if there are some
+    $contents = substr_replace($contents, \view\maintenances\get_maintenances($dao->get_maintenances()), $maintenances_position, 0);
 } // endif user_is_logged_in()
 ?>
 
@@ -629,12 +808,15 @@ if( isset($_SESSION['USER']) ){
     $nav_items = ['usage' => 'Cluster Usage', 'jobs' => 'Queue', 'job_history' => 'Job history'];
     if( \auth\current_user_is_privileged() )
         $nav_items['users'] = 'Users';
+    $nav_items['reservations'] = 'Reservations';
 
     // Pages without an own menu entry highlight the entry they belong to.
     // $action is not a string for requests like ?action[]=x.
     $current_action = is_string($action ?? NULL) ? $action : '';
     $nav_active = [
-        'job' => 'jobs', 'cancel-job' => 'jobs', 'edit-job' => 'jobs', 'node-set-state' => 'usage'
+        'job' => 'jobs', 'cancel-job' => 'jobs', 'edit-job' => 'jobs', 'node-set-state' => 'usage',
+        'add-reservation' => 'reservations', 'edit-reservation' => 'reservations',
+        'delete-reservation' => 'reservations', 'reservation' => 'reservations'
     ][$current_action] ?? $current_action;
     $user_e = htmlspecialchars($_SESSION['USER'], ENT_QUOTES, 'UTF-8');
 ?>

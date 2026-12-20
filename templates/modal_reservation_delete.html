@@ -1,0 +1,30 @@
+<div class="modal" tabindex="-1" role="dialog" aria-hidden="false" style="display: block">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Delete reservation {{NAME}}</h5>
+            </div>
+            <div class="modal-body">
+                <p><strong>Do you really want to delete the following reservation?</strong></p>
+                <dl class="row mb-0">
+                    <dt class="col-4">Name</dt>
+                    <dd class="col-8"><span class="monospaced">{{NAME}}</span> {{STATE}}</dd>
+                    <dt class="col-4">Time window</dt>
+                    <dd class="col-8">{{START_TIME}} &ndash; {{END_TIME}}</dd>
+                    <dt class="col-4">Nodes</dt>
+                    <dd class="col-8"><span class="monospaced">{{NODE_LIST}}</span></dd>
+                    <dt class="col-4">Flags</dt>
+                    <dd class="col-8 mb-0">{{FLAGS}}</dd>
+                </dl>
+                {{WARNING}}
+            </div>
+            <div class="modal-footer">
+                <form method="post" action="?action=delete-reservation&name={{NAME_URL}}&do=delete" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="{{CSRF_TOKEN}}">
+                    <button type="submit" class="btn btn-danger">Delete reservation</button>
+                </form>
+                <a href="?action=reservations" class="btn btn-secondary">Cancel</a>
+            </div>
+        </div>
+    </div>
+</div>

@@ -405,6 +405,34 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
+    function get_user_account_lineages(string $user_name) : array {
+        $endpoint = "associations?user=" . urlencode($user_name) . "&cluster=" . urlencode(config('CLUSTER_NAME'));
+        $json = RequestFactory::newRequest()->request_json($endpoint, 'slurmdb', static::api_version, 300);
+
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/$endpoint: ");
+        if ( ! array_key_exists('associations', $json) ) {
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve the associations of user $user_name from slurmdbd: ",
+                TRUE,
+                "Response of GET /slurmdb/$endpoint does not contain an 'associations' key."
+            );
+        }
+
+        $lineages = [];
+        foreach ($json['associations'] as $assoc) {
+            $account = $assoc['account'] ?? '';
+            if ($account === '' || ($assoc['user'] ?? '') !== $user_name)
+                continue;
+            // The lineage looks like "/science/testaccount/0-testpc/": the account path from below root
+            // down to the account, followed by the user entry. root is the ancestor of every account.
+            $path = array_filter(explode('/', $assoc['lineage'] ?? ''), fn($part) => $part !== '' && !str_starts_with($part, '0-'));
+            $lineages[$account] = array_values(array_unique(['root', ...$path, $account]));
+        }
+        return $lineages;
+    }
+
+    /** @inheritDoc */
     function get_users() : array {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurmdb/v0.0.40/users?with_assocs&with_deleted
         $json = RequestFactory::newRequest()->request_json("users?with_assocs&with_deleted", 'slurmdb', static::api_version);
@@ -473,7 +501,7 @@ abstract class AbstractClient implements Client {
      * Fetches the raw reservations array from slurmrestd.
      * @return array Raw slurmrestd response
      */
-    private function get_reservations() : array {
+    private function _get_reservations_raw() : array {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.40/reservations
         $json = RequestFactory::newRequest()->request_json("reservations", 'slurm', static::api_version);
         log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurm/reservations: ");
@@ -482,16 +510,58 @@ abstract class AbstractClient implements Client {
 
     /** @inheritDoc */
     function get_maintenances() : array {
-        $raw_array = $this->get_reservations();
-
         // We silently ignore an error here and just log.
-        if($raw_array == NULL || ! isset($raw_array['reservations']) ) {
-            log_msg("GET /reservations: 'reservations' key missing. " . $this->_response_debug_info($raw_array ?? []));
+        try {
+            return array_values(array_filter(
+                $this->get_reservations(),
+                fn($res) => in_array('MAINT', $res['flags'], TRUE)
+            ));
+        } catch (RequestFailedException $e) {
+            log_msg("GET /reservations: could not retrieve maintenances: " . $e->getMessage());
             return array();
         }
-        return array_filter($raw_array['reservations'], function ($res){
-            return isset($res['flags']) && in_array("MAINT", $res['flags']);
-        });
+    }
+
+    /** @inheritDoc */
+    function get_reservations() : array {
+        $json = $this->_get_reservations_raw();
+        if( ! array_key_exists('reservations', $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve reservation list.",
+                TRUE,
+                "Response of GET /reservations does not contain a 'reservations' key. "
+            );
+        }
+        // slurmrestd returns an empty list with errors if slurmctld is down.
+        if( empty($json['reservations']) ){
+            $this->_throw_RequestFailedException_on_error($json, "Could not retrieve reservation list.");
+        }
+
+        $reservations = [];
+        foreach($json['reservations'] as $res){
+            $reservations[] = array(
+                'name'       => $res['name'] ?? '',
+                'node_list'  => $res['node_list'] ?? '',
+                'node_count' => $this->_get_int_or_number_object($res['node_count'] ?? NULL),
+                'core_count' => $this->_get_int_or_number_object($res['core_count'] ?? NULL),
+                'partition'  => $res['partition'] ?? '',
+                'users'      => $res['users'] ?? '',
+                'accounts'   => $res['accounts'] ?? '',
+                'groups'     => $res['groups'] ?? '',
+                'flags'      => $res['flags'] ?? array(),
+                'features'   => $res['features'] ?? '',
+                'licenses'   => $res['licenses'] ?? '',
+                'tres'       => $res['tres'] ?? '',
+                'start_time' => $this->_get_date_from_unix_if_defined($res, 'start_time', '?'),
+                'end_time'   => $this->_get_date_from_unix_if_defined($res, 'end_time', '?'),
+                'start_ts'   => !empty($res['start_time']['set']) ? (int)$res['start_time']['number'] : NULL,
+                'end_ts'     => !empty($res['end_time']['set']) ? (int)$res['end_time']['number'] : NULL,
+            );
+        }
+
+        usort($reservations, fn($a, $b) => ($a['start_ts'] ?? 0) <=> ($b['start_ts'] ?? 0));
+        return $reservations;
     }
 
     /** @inheritDoc */
@@ -652,6 +722,17 @@ abstract class AbstractClient implements Client {
             return (string)$arr['number'];
         else
             return $default;
+    }
+
+    /**
+     * Reads a count that slurmrestd reports either as a plain integer or as a number object.
+     * @param mixed $value Plain integer or slurmrestd number object with 'set' and 'number' keys
+     * @return ?int The count, or NULL if absent or not set
+     */
+    protected function _get_int_or_number_object(mixed $value) : ?int {
+        if(is_array($value))
+            return !empty($value['set']) ? (int)$value['number'] : NULL;
+        return is_numeric($value) ? (int)$value : NULL;
     }
 
     /**

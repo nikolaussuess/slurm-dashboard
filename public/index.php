@@ -720,6 +720,8 @@ if( isset($_SESSION['USER']) ){
                     $cache = \cache\CacheWrapper::getInstance();
                     $cache->delete("slurmdb/" . $dao::api_version . "/accounts");
                     $cache->delete("slurmdb/" . $dao::api_version . "/associations?cluster=" . urlencode(config('CLUSTER_NAME')));
+                    // The existence check above has cached the (empty) response for the new account.
+                    $cache->delete("slurmdb/" . $dao::api_version . "/account/{$new_account_name}");
                     $created = $dao->get_account($new_account_name);
                     if (!empty($created['accounts']))
                         $contents .= \view\actions\get_account_view($new_account_name, $created['accounts'][0],

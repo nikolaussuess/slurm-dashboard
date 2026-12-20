@@ -96,6 +96,14 @@ interface Client{
     function get_account_root_association(string $account_name): ?array;
 
     /**
+     * Returns the parent account of every account on the configured cluster (CLUSTER_NAME),
+     * read from the account-level associations.
+     * @return array<string, string> Map of account name => parent account name. Accounts without a
+     *                               parent (e.g. root) map to an empty string. Empty if slurmdbd fails.
+     */
+    function get_account_parents(): array;
+
+    /**
      * Returns the sorted, unique list of usernames that have an association under the given account.
      * @param string $account_name Account name.
      * @return string[] Sorted array of username strings.

@@ -261,15 +261,33 @@ abstract class AbstractClient implements Client {
 
     function get_account_root_association(string $account_name): ?array {
         // TODO
-        // &user= filters for the account-level association (user="") server-side if the API supports it;
-        // the PHP loop below acts as a fallback in case the API ignores the empty-string filter.
+        // No "&user=" filter: slurmrestd treats an empty user filter as "any user" and then omits the
+        // account-level association (user=""). So the account-level association is picked in PHP.
         $json = RequestFactory::newRequest()->request_json(
-            "associations?account=" . urlencode($account_name) . "&user=", 'slurmdb', static::api_version
+            "associations?account=" . urlencode($account_name) . "&cluster=" . urlencode(config('CLUSTER_NAME')),
+            'slurmdb', static::api_version
         );
         foreach ($json['associations'] ?? [] as $assoc) {
-            if (($assoc['user'] ?? '') === '') return $assoc;
+            if (($assoc['user'] ?? '') === '' && ($assoc['partition'] ?? '') === '') return $assoc;
         }
         return NULL;
+    }
+
+    /** @inheritDoc */
+    function get_account_parents(): array {
+        // Returns all associations of the cluster (incl. user associations); only the account-level
+        // ones (empty user, no partition) carry the hierarchy.
+        $json = RequestFactory::newRequest()->request_json(
+            "associations?cluster=" . urlencode(config('CLUSTER_NAME')), 'slurmdb', static::api_version, 900
+        );
+        log_errors_and_warnings_in_slurmrestd_response($json, 'GET /slurmdb/associations: ');
+
+        $parents = [];
+        foreach ($json['associations'] ?? [] as $assoc) {
+            if (($assoc['user'] ?? '') === '' && ($assoc['partition'] ?? '') === '' && isset($assoc['account']))
+                $parents[$assoc['account']] = $assoc['parent_account'] ?? '';
+        }
+        return $parents;
     }
 
     function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos, bool $is_new = FALSE): bool {

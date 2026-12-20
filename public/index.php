@@ -314,7 +314,7 @@ if( isset($_SESSION['USER']) ){
 
                 // Show the empty add form unless the user has already submitted it (POST).
                 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                    $contents .= \view\actions\get_user_form(FALSE, NULL, $dao->get_account_list());
+                    $contents .= \view\actions\get_user_form(FALSE, NULL, $dao->get_account_list(), $dao->get_account_parents());
                     break;
                 }
 
@@ -345,7 +345,7 @@ if( isset($_SESSION['USER']) ){
                 if (empty($default_account) || ! in_array($default_account, $valid_accounts, TRUE)) {
                     http_response_code(400);
                     addError("A valid default account is required.");
-                    $contents .= \view\actions\get_user_form(FALSE, NULL, $valid_accounts);
+                    $contents .= \view\actions\get_user_form(FALSE, NULL, $valid_accounts, $dao->get_account_parents());
                     break;
                 }
 
@@ -394,7 +394,7 @@ if( isset($_SESSION['USER']) ){
                 } else {
                     addError("Something went wrong when creating user " . htmlspecialchars($new_username, ENT_QUOTES, 'UTF-8') . ".");
                     // Re-show the form so the admin can correct or retry without losing context.
-                    $contents .= \view\actions\get_user_form(FALSE, NULL, $valid_accounts);
+                    $contents .= \view\actions\get_user_form(FALSE, NULL, $valid_accounts, $dao->get_account_parents());
                 }
                 break;
             }
@@ -500,7 +500,7 @@ if( isset($_SESSION['USER']) ){
                 $title = "Edit user " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8');
 
                 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-                    $contents .= \view\actions\get_user_form(TRUE, $edit_user_arr, $dao->get_account_list());
+                    $contents .= \view\actions\get_user_form(TRUE, $edit_user_arr, $dao->get_account_list(), $dao->get_account_parents());
                     break;
                 }
 
@@ -531,7 +531,7 @@ if( isset($_SESSION['USER']) ){
                 if (empty($default_account) || ! in_array($default_account, $valid_accounts, TRUE)) {
                     http_response_code(400);
                     addError("A valid default account is required.");
-                    $contents .= \view\actions\get_user_form(TRUE, $edit_user_arr, $valid_accounts);
+                    $contents .= \view\actions\get_user_form(TRUE, $edit_user_arr, $valid_accounts, $dao->get_account_parents());
                     break;
                 }
 
@@ -573,7 +573,7 @@ if( isset($_SESSION['USER']) ){
                 } else {
                     addError("Something went wrong when updating user " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8') . ".");
                     // Re-show the form with the current (pre-save) data so the admin can retry.
-                    $contents .= \view\actions\get_user_form(TRUE, $edit_user_arr, $valid_accounts);
+                    $contents .= \view\actions\get_user_form(TRUE, $edit_user_arr, $valid_accounts, $dao->get_account_parents());
                 }
                 break;
             }
@@ -719,13 +719,14 @@ if( isset($_SESSION['USER']) ){
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
                     $cache->delete("slurmdb/" . $dao::api_version . "/accounts");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?cluster=" . urlencode(config('CLUSTER_NAME')));
                     $created = $dao->get_account($new_account_name);
                     if (!empty($created['accounts']))
                         $contents .= \view\actions\get_account_view($new_account_name, $created['accounts'][0],
                             $dao->get_account_root_association($new_account_name),
                             $dao->get_account_users($new_account_name));
                     else
-                        $contents .= \view\actions\get_accounts_list($dao->get_accounts());
+                        $contents .= \view\actions\get_accounts_list($dao->get_accounts(), $dao->get_account_parents());
                 } else {
                     addError("Something went wrong when creating account " . htmlspecialchars($new_account_name, ENT_QUOTES, 'UTF-8') . ".");
                     $contents .= \view\actions\get_account_form(FALSE, NULL, NULL,
@@ -816,15 +817,16 @@ if( isset($_SESSION['USER']) ){
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
                     $cache->delete("slurmdb/" . $dao::api_version . "/accounts");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?cluster=" . urlencode(config('CLUSTER_NAME')));
                     $cache->delete("slurmdb/" . $dao::api_version . "/account/{$edit_account_name}");
-                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?account=" . urlencode($edit_account_name) . "&user=");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?account=" . urlencode($edit_account_name) . "&cluster=" . urlencode(config('CLUSTER_NAME')));
                     $updated = $dao->get_account($edit_account_name);
                     if (!empty($updated['accounts']))
                         $contents .= \view\actions\get_account_view($edit_account_name, $updated['accounts'][0],
                             $dao->get_account_root_association($edit_account_name),
                             $dao->get_account_users($edit_account_name));
                     else
-                        $contents .= \view\actions\get_accounts_list($dao->get_accounts());
+                        $contents .= \view\actions\get_accounts_list($dao->get_accounts(), $dao->get_account_parents());
                 } else {
                     addError("Something went wrong when updating account " . htmlspecialchars($edit_account_name, ENT_QUOTES, 'UTF-8') . ".");
                     $contents .= \view\actions\get_account_form(TRUE, $edit_account_arr, $edit_root_assoc,
@@ -874,9 +876,10 @@ if( isset($_SESSION['USER']) ){
                         LOG_INFO, LOG_MODE_PHP | LOG_MODE_SYSLOG);
                     $cache = \cache\CacheWrapper::getInstance();
                     $cache->delete("slurmdb/" . $dao::api_version . "/accounts");
+                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?cluster=" . urlencode(config('CLUSTER_NAME')));
                     $cache->delete("slurmdb/" . $dao::api_version . "/account/{$del_account_name}");
-                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?account=" . urlencode($del_account_name) . "&user=");
-                    $contents .= \view\actions\get_accounts_list($dao->get_accounts());
+                    $cache->delete("slurmdb/" . $dao::api_version . "/associations?account=" . urlencode($del_account_name) . "&cluster=" . urlencode(config('CLUSTER_NAME')));
+                    $contents .= \view\actions\get_accounts_list($dao->get_accounts(), $dao->get_account_parents());
                 } else {
                     addError("Something went wrong when deleting account " . htmlspecialchars($del_account_name, ENT_QUOTES, 'UTF-8') . ".");
                     $contents .= \view\actions\get_delete_account_confirm($del_account_name);
@@ -891,7 +894,7 @@ if( isset($_SESSION['USER']) ){
                     $contents .= "403 Forbidden.<br>Only admins are allowed to list accounts.";
                     break;
                 }
-                $contents .= \view\actions\get_accounts_list($dao->get_accounts());
+                $contents .= \view\actions\get_accounts_list($dao->get_accounts(), $dao->get_account_parents());
             } else {
                 $account_name = $_GET['account_name'];
                 if ( ! \utils\is_valid_account_name($account_name)) {

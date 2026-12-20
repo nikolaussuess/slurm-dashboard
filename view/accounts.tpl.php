@@ -7,9 +7,11 @@ use TemplateLoader;
 /**
  * Renders the accounts overview table.
  * @param array $accounts Array of raw slurmdb account objects.
+ * @param array $account_parents Map of account name => parent account name, as returned by
+ *                               Client::get_account_parents(). Used to show the account hierarchy.
  * @return string Rendered HTML.
  */
-function get_accounts_list(array $accounts): string {
+function get_accounts_list(array $accounts, array $account_parents): string {
     $contents = '';
     if (\auth\current_user_is_admin())
         $contents .= '<a href="?action=accounts&do=add" class="btn btn-success btn-sm mb-2">Add new account</a>';
@@ -28,7 +30,9 @@ function get_accounts_list(array $accounts): string {
         <tbody>
 EOF;
 
-    foreach ($accounts as $account_arr) {
+    $accounts_by_name = array_column($accounts, NULL, 'name');
+    foreach (sort_accounts_hierarchically(array_keys($accounts_by_name), $account_parents) as [$account, $depth]) {
+        $account_arr = $accounts_by_name[$account];
         $deleted  = in_array('DELETED', $account_arr['flags'] ?? [], TRUE);
         $name_e   = htmlspecialchars($account_arr['name'], ENT_QUOTES, 'UTF-8');
         $desc_e   = htmlspecialchars($account_arr['description'] ?? '', ENT_QUOTES, 'UTF-8');
@@ -39,7 +43,9 @@ EOF;
         else
             $contents .= '<tr>';
 
-        $contents .= '<td><a href="?action=accounts&account_name=' . $name_e . '">' . $name_e . '</a>'
+        $contents .= '<td><span style="padding-left: ' . (1.5 * $depth) . 'rem">'
+            . ($depth > 0 ? '<span class="text-body-secondary">&#x2514;</span> ' : '') . '</span>'
+            . '<a href="?action=accounts&account_name=' . $name_e . '">' . $name_e . '</a>'
             . ($deleted ? ' <em>(deleted)</em>' : '') . '</td>';
         $contents .= '<td>' . $desc_e . '</td>';
         $contents .= '<td>' . $org_e . '</td>';

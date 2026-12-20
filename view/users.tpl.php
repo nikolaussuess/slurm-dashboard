@@ -222,13 +222,63 @@ EOF;
 }
 
 /**
+ * Orders accounts depth-first along the account hierarchy, siblings alphabetically.
+ * @param array $accounts Account names to order.
+ * @param array $parents Map of account name => parent account name.
+ * @return array List of [account name, depth] pairs. Accounts whose parent is unknown or not in
+ *               $accounts are treated as top-level accounts (depth 0).
+ */
+function sort_accounts_hierarchically(array $accounts, array $parents): array {
+    $is_listed = array_fill_keys($accounts, TRUE);
+    $children  = [];
+    $roots     = [];
+    foreach ($accounts as $account) {
+        $parent = $parents[$account] ?? '';
+        if ($parent !== '' && $parent !== $account && isset($is_listed[$parent]))
+            $children[$parent][] = $account;
+        else
+            $roots[] = $account;
+    }
+
+    sort($roots, SORT_STRING);
+    $result = [];
+    foreach ($roots as $root)
+        add_account_subtree($root, 0, $children, $result);
+
+    // Accounts in a parent cycle are never reached from a root: append them flat
+    $reached = array_column($result, 0);
+    foreach ($accounts as $account) {
+        if (!in_array($account, $reached, TRUE))
+            $result[] = [$account, 0];
+    }
+    return $result;
+}
+
+/**
+ * Appends an account and, recursively, its children (alphabetically) to the result list.
+ * @param string $account Account name.
+ * @param int $depth Depth of the account in the hierarchy.
+ * @param array $children Map of account name => list of child account names.
+ * @param array $result List of [account name, depth] pairs to append to (by reference).
+ */
+function add_account_subtree(string $account, int $depth, array $children, array &$result): void {
+    $result[] = [$account, $depth];
+    $kids = $children[$account] ?? [];
+    sort($kids, SORT_STRING);
+    foreach ($kids as $child)
+        add_account_subtree($child, $depth + 1, $children, $result);
+}
+
+/**
  * Renders the add-user or edit-user form.
  * @param bool $is_edit TRUE for edit mode, FALSE for add mode.
  * @param array|null $user_arr Current user data from slurmdb (only required in edit mode).
  * @param array $all_accounts All available account names.
+ * @param array $account_parents Map of account name => parent account name, as returned by
+ *                               Client::get_account_parents(). Used to show the account hierarchy.
  * @return string Rendered HTML form.
  */
-function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): string {
+function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts, array $account_parents): string {
     $current_default_acc = '';
     $current_admin_level = 'None';
     $current_accounts    = [];
@@ -249,7 +299,7 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): st
         . '<th>Account</th>'
         . '</tr></thead><tbody>';
 
-    foreach ($all_accounts as $account) {
+    foreach (sort_accounts_hierarchically($all_accounts, $account_parents) as [$account, $depth]) {
         $account_e  = htmlspecialchars($account, ENT_QUOTES, 'UTF-8');
         // The default account is always treated as enabled (radio implies assignment).
         $enabled    = in_array($account, $current_accounts, TRUE) || ($account === $current_default_acc);
@@ -262,7 +312,9 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): st
 
         $table .= '<tr>'
             . '<td class="text-center">' . $radio . '</td>'
-            . '<td><label class="form-check-label">' . $checkbox . ' ' . $account_e . '</label></td>'
+            . '<td><label class="form-check-label" style="padding-left: ' . (1.5 * $depth) . 'rem">'
+            . ($depth > 0 ? '<span class="text-body-secondary">&#x2514;</span> ' : '')
+            . $checkbox . ' ' . $account_e . '</label></td>'
             . '</tr>';
     }
 

@@ -189,6 +189,17 @@ interface Client{
     function get_user(string $user_name, bool $with_deleted = FALSE) : array;
 
     /**
+     * Lists the accounts of a user on the cluster CLUSTER_NAME together with their ancestor accounts.
+     * Used to check whether the user may use a reservation that is restricted to accounts, since Slurm
+     * also admits jobs whose account is a sub-account of a listed account.
+     * @param string $user_name Name of the user
+     * @return array Map of account name => list of this account and all its ancestors (including root);
+     *               empty if the user has no associations on this cluster.
+     * @throws \exceptions\RequestFailedException If the request fails.
+     */
+    function get_user_account_lineages(string $user_name) : array;
+
+    /**
      * Get a list of all slurm users from slurmdb.
      * @return array of slurm users.
      * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.

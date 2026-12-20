@@ -155,9 +155,18 @@ function find_reservation(array $reservations, string $name) : ?array {
 function get_reservation_state_badge(array $reservation) : string {
     if( reservation_is_planned($reservation) )
         return '<span class="badge text-bg-warning">PLANNED</span>';
-    if( $reservation['end_ts'] !== NULL && $reservation['end_ts'] < time() )
+    if( get_reservation_is_over($reservation) )
         return '<span class="badge text-bg-secondary">ENDED</span>';
     return '<span class="badge text-bg-success">ACTIVE</span>';
+}
+
+/**
+ * Checks whether a reservation has already ended.
+ * @param array $reservation Reservation as returned by Client::get_reservations()
+ * @return bool TRUE if the end is known and in the past
+ */
+function get_reservation_is_over(array $reservation) : bool {
+    return $reservation['end_ts'] !== NULL && $reservation['end_ts'] < time();
 }
 
 /**
@@ -212,12 +221,105 @@ function get_requested_reservation(\client\Client $dao) : ?array {
 }
 
 /**
+ * Collects what is needed to check which reservations the logged-in user may use.
+ * @param \client\Client $dao Client to query the accounts of the user
+ * @return array Array with the keys
+ *     'user' (string, name of the logged-in user),
+ *     'accounts' (array, account => this account and its ancestors, see Client::get_user_account_lineages()) and
+ *     'groups' (?array, names of the Unix groups of the user, or NULL if they cannot be determined).
+ */
+function get_reservation_viewer(\client\Client $dao) : array {
+    $user = $_SESSION['USER'];
+    try {
+        $accounts = $dao->get_user_account_lineages($user);
+    } catch (\exceptions\RequestFailedException $e) {
+        // Without accounts, reservations restricted to accounts are just not highlighted.
+        log_msg("Could not retrieve the accounts of '$user' to highlight usable reservations: " . $e->getMessage());
+        $accounts = [];
+    }
+
+    // Groups are only known if the web server resolves the users like the cluster does (e.g. via LDAP).
+    $groups = NULL;
+    if( function_exists('posix_getpwnam') && ($pw = posix_getpwnam($user)) !== FALSE ) {
+        $primary = posix_getgrgid($pw['gid']);
+        $groups = $primary !== FALSE ? [$primary['name']] : [];
+    }
+    return array('user' => $user, 'accounts' => $accounts, 'groups' => $groups);
+}
+
+/**
+ * Checks whether a user is in a group, either as primary group or as member.
+ * @param string $group Name of the Unix group
+ * @param array $viewer Viewer as returned by get_reservation_viewer(), with known groups
+ * @return bool TRUE if the user is in the group
+ */
+function viewer_is_in_group(string $group, array $viewer) : bool {
+    if( in_array($group, $viewer['groups'], TRUE) )
+        return TRUE;
+    $gr = posix_getgrnam($group);
+    return $gr !== FALSE && in_array($viewer['user'], $gr['members'], TRUE);
+}
+
+/**
+ * Determines whether the logged-in user may run jobs in a reservation, with the same rules as slurmctld
+ * (tested with Slurm 25.05):
+ * - Users (or Groups, Slurm does not allow both): the user must be listed (or be a member of a listed group).
+ *   A list starting with "-" lists the excluded users instead.
+ * - Accounts: one of the user's accounts or one of its ancestors must be listed. A list starting with "-"
+ *   lists the excluded accounts instead.
+ * - If both are given, both conditions must be met.
+ * @param array $reservation Reservation as returned by Client::get_reservations()
+ * @param array $viewer Viewer as returned by get_reservation_viewer()
+ * @return ?array NULL if the user cannot use the reservation (or it cannot be determined); otherwise the
+ *                accounts the user can use it with, or an empty array if it is not restricted to accounts
+ */
+function get_reservation_usable_accounts(array $reservation, array $viewer) : ?array {
+    $parse = function (string $csv) : array {
+        $items = array_values(array_filter(array_map('trim', explode(',', $csv)), fn($item) => $item !== ''));
+        $negated = !empty($items) && str_starts_with($items[0], '-');
+        return [$negated, array_map(fn($item) => ltrim($item, '-'), $items)];
+    };
+
+    if( $reservation['users'] !== '' ) {
+        [$negated, $users] = $parse($reservation['users']);
+        if( in_array($viewer['user'], $users, TRUE) === $negated )
+            return NULL;
+    }
+    elseif( $reservation['groups'] !== '' ) {
+        if( $viewer['groups'] === NULL )
+            return NULL;
+        [, $groups] = $parse($reservation['groups']);
+        if( empty(array_filter($groups, fn($group) => viewer_is_in_group($group, $viewer))) )
+            return NULL;
+    }
+
+    if( $reservation['accounts'] === '' )
+        return [];
+    [$negated, $accounts] = $parse($reservation['accounts']);
+    $usable = array_keys(array_filter(
+        $viewer['accounts'],
+        fn($lineage) => empty(array_intersect($lineage, $accounts)) === $negated
+    ));
+    sort($usable);
+    return empty($usable) ? NULL : $usable;
+}
+
+/**
+ * Renders the badge that marks a reservation the logged-in user can use.
+ * @return string Rendered HTML
+ */
+function get_reservation_usable_badge() : string {
+    return '<span class="badge badge-usable" title="You are allowed to run jobs in this reservation.">&#10003; You can use</span>';
+}
+
+/**
  * Renders the detail view of a reservation with buttons to modify and delete it.
  * @param array $reservation Reservation as returned by Client::get_reservations()
  * @param ?string $manage_disabled_reason NULL if the current user may manage reservations, otherwise the reason why not
+ * @param array $viewer The logged-in user as returned by get_reservation_viewer(), to show whether they can use it
  * @return string Rendered HTML
  */
-function get_reservation_details(array $reservation, ?string $manage_disabled_reason) : string {
+function get_reservation_details(array $reservation, ?string $manage_disabled_reason, array $viewer) : string {
     $e = fn(string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
     $list = fn(string $csv) => $csv === '' ? '<span class="text-muted">&ndash;</span>' : $e(str_replace(',', ', ', $csv));
     $name_url = urlencode($reservation['name']);
@@ -247,6 +349,20 @@ function get_reservation_details(array $reservation, ?string $manage_disabled_re
         . get_reservation_button('Delete reservation', "?action=delete-reservation&amp;name=$name_url", 'btn-outline-danger btn-sm', $manage_disabled_reason)
         . '</span></div>';
 
+    $usable_accounts = get_reservation_is_over($reservation) ? NULL : get_reservation_usable_accounts($reservation, $viewer);
+    if( $usable_accounts !== NULL ) {
+        $account_option = empty($usable_accounts) ? '' : ' --account=&quot;' . $e($usable_accounts[0]) . '&quot;';
+        $contents .= '<div class="alert alert-success" role="status">'
+            . '<strong>&#10003; You can use this reservation.</strong> Submit your job with '
+            . '<code>sbatch --reservation=&quot;' . $e($reservation['name']) . '&quot;' . $account_option . ' job.sh</code>'
+            . ' (also works with <code>srun</code> and <code>salloc</code>).'
+            . (empty($usable_accounts) ? ''
+                : ' The reservation is restricted to accounts. You can use it with your account'
+                  . (count($usable_accounts) === 1 ? ' ' : 's ')
+                  . implode(', ', array_map(fn($account) => '<kbd>' . $e($account) . '</kbd>', $usable_accounts)) . ', only.')
+            . '</div>';
+    }
+
     $is_maint = in_array('MAINT', $reservation['flags'], TRUE);
     $contents .= '<div class="card mb-3' . ($is_maint ? ' border-maint' : '') . '">'
         . '<div class="card-header fw-semibold">Reservation <span class="monospaced">' . $e($reservation['name']) . '</span>'
@@ -272,7 +388,7 @@ function get_reservations_info() : string {
     </button>
     <div class="collapse" id="reservation-info"><div class="maint-banner-body pt-3">
         <p>An advanced reservation sets aside resources of the cluster (whole nodes or a number of nodes/cores) for a fixed time window, so that only the users and accounts listed in the reservation can run jobs on them. Slurm does not start other jobs on reserved nodes if they would still be running when the reservation begins.</p>
-        <p>To run a job inside a reservation you are allowed to use, submit it with <code>--reservation=&lt;name&gt;</code>, e.g. <code>sbatch --reservation=&lt;name&gt; job.sh</code> (also works with <code>srun</code> and <code>salloc</code>). Jobs without this option do not use the reservation.</p>
+        <p>To run a job inside a reservation you are allowed to use, submit it with <code>--reservation="&lt;name&gt;"</code>, e.g. <code>sbatch --reservation="&lt;name&gt;" job.sh</code> (also works with <code>srun</code> and <code>salloc</code>). Jobs without this option do not use the reservation.</p>
         <p>Reservations can repeat (e.g. daily or weekly). Reservations with the flag <strong>MAINT</strong> are maintenance windows: the affected nodes are unavailable for regular jobs during this time. A job is only started before a maintenance if its time limit ends before the maintenance begins, so a shorter time limit (<code>--time</code>) can help your job to start earlier.</p>
         <p>More information: <a href="https://slurm.schedmd.com/reservations.html" target="_blank" rel="noopener">https://slurm.schedmd.com/reservations.html</a></p>
     </div></div>
@@ -284,9 +400,10 @@ EOF;
  * Renders the reservation table with buttons to add and modify reservations.
  * @param array $reservations Reservations as returned by Client::get_reservations()
  * @param ?string $manage_disabled_reason NULL if the current user may manage reservations, otherwise the reason why not
+ * @param array $viewer The logged-in user as returned by get_reservation_viewer(), to mark reservations they can use
  * @return string Rendered HTML
  */
-function get_reservations(array $reservations, ?string $manage_disabled_reason) : string {
+function get_reservations(array $reservations, ?string $manage_disabled_reason, array $viewer) : string {
     $count = count($reservations);
     $contents = get_reservations_info()
         . '<div class="card mb-3" id="reservation-card">'
@@ -337,11 +454,12 @@ EOF;
         if( $res['groups'] !== '' )
             $accounts .= ' <small class="text-muted">Groups:</small> ' . format_reservation_short_list($res['groups']);
 
-
         // Maintenance reservations make the nodes unavailable for all users, so they are highlighted.
-        $tr = $is_maint
-            ? '<tr class="reservation-maint" title="Maintenance: the nodes are unavailable for regular jobs during this reservation.">'
-            : '<tr>';
+        // Reservations the user can use get a green edge (next to the orange one of maintenances).
+        $usable = !get_reservation_is_over($res) && get_reservation_usable_accounts($res, $viewer) !== NULL;
+        $tr_classes = trim(($is_maint ? 'reservation-maint ' : '') . ($usable ? 'reservation-usable' : ''));
+        $tr = '<tr' . ($tr_classes !== '' ? ' class="' . $tr_classes . '"' : '')
+            . ($is_maint ? ' title="Maintenance: the nodes are unavailable for regular jobs during this reservation."' : '') . '>';
 
         // First row
         $contents .= $tr;
@@ -361,7 +479,8 @@ EOF;
         // Second row
         $contents .= $tr;
         $contents .= '<td><div class="d-flex flex-wrap gap-1">' . get_reservation_state_badge($res)
-            . ($is_maint ? '<span class="badge badge-maint">&#128295; Maintenance</span>' : '') . '</div></td>';
+            . ($is_maint ? '<span class="badge badge-maint">&#128295; Maintenance</span>' : '')
+            . ($usable ? get_reservation_usable_badge() : '') . '</div></td>';
         $contents .= '<td><span class="text-nowrap">' . format_reservation_end($res['start_ts'], $res['end_ts']) . '</span>'
             . ' <small class="text-muted monospaced text-nowrap">(' . format_reservation_duration($res['start_ts'], $res['end_ts']) . ')</small></td>';
         $contents .= '<td><small>' . ($partition !== '' ? $partition : $none) . '</small></td>';

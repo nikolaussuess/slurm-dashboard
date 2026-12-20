@@ -405,6 +405,34 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
+    function get_user_account_lineages(string $user_name) : array {
+        $endpoint = "associations?user=" . urlencode($user_name) . "&cluster=" . urlencode(config('CLUSTER_NAME'));
+        $json = RequestFactory::newRequest()->request_json($endpoint, 'slurmdb', static::api_version, 300);
+
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/$endpoint: ");
+        if ( ! array_key_exists('associations', $json) ) {
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve the associations of user $user_name from slurmdbd: ",
+                TRUE,
+                "Response of GET /slurmdb/$endpoint does not contain an 'associations' key."
+            );
+        }
+
+        $lineages = [];
+        foreach ($json['associations'] as $assoc) {
+            $account = $assoc['account'] ?? '';
+            if ($account === '' || ($assoc['user'] ?? '') !== $user_name)
+                continue;
+            // The lineage looks like "/science/testaccount/0-testpc/": the account path from below root
+            // down to the account, followed by the user entry. root is the ancestor of every account.
+            $path = array_filter(explode('/', $assoc['lineage'] ?? ''), fn($part) => $part !== '' && !str_starts_with($part, '0-'));
+            $lineages[$account] = array_values(array_unique(['root', ...$path, $account]));
+        }
+        return $lineages;
+    }
+
+    /** @inheritDoc */
     function get_users() : array {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurmdb/v0.0.40/users?with_assocs&with_deleted
         $json = RequestFactory::newRequest()->request_json("users?with_assocs&with_deleted", 'slurmdb', static::api_version);

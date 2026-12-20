@@ -580,7 +580,7 @@ if( isset($_SESSION['USER']) ){
             // Visible to all users; only Slurm administrators can manage reservations.
             $title = 'Reservations';
 
-            $contents .= \view\actions\get_reservations($dao->get_reservations(), \view\actions\get_manage_reservations_disabled_reason($dao));
+            $contents .= \view\actions\get_reservations($dao->get_reservations(), \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao));
             break;
 
         case 'reservation':
@@ -589,7 +589,7 @@ if( isset($_SESSION['USER']) ){
             if( $reservation === NULL )
                 break;
 
-            $contents .= \view\actions\get_reservation_details($reservation, \view\actions\get_manage_reservations_disabled_reason($dao));
+            $contents .= \view\actions\get_reservation_details($reservation, \view\actions\get_manage_reservations_disabled_reason($dao), \view\actions\get_reservation_viewer($dao));
             break;
 
         case 'add-reservation':
@@ -628,7 +628,7 @@ if( isset($_SESSION['USER']) ){
                         \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
 
                         $title = 'Reservations';
-                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL);
+                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
                         break;
                     }
                     addError("Something went wrong when creating the reservation.");
@@ -693,7 +693,7 @@ if( isset($_SESSION['USER']) ){
                         \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
 
                         $title = 'Reservations';
-                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL);
+                        $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
                         break;
                     }
                     addError("Something went wrong when updating the reservation.");
@@ -749,7 +749,7 @@ if( isset($_SESSION['USER']) ){
             \cache\CacheWrapper::getInstance()->delete("slurm/" . $dao::api_version . "/reservations");
 
             $title = 'Reservations';
-            $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL);
+            $contents .= \view\actions\get_reservations($dao->get_reservations(), NULL, \view\actions\get_reservation_viewer($dao));
             break;
 
         default:

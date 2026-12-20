@@ -827,6 +827,23 @@ footer {
     box-shadow: inset 4px 0 0 var(--dash-maint);
 }
 
+/* Green edge for reservations the user can use; maintenances the user can use get green and orange */
+#reservation-table tbody tr.reservation-usable td:first-child {
+    box-shadow: inset 4px 0 0 var(--bs-success);
+}
+
+#reservation-table tbody tr.reservation-usable.reservation-maint td:first-child {
+    box-shadow: inset 4px 0 0 var(--bs-success), inset 8px 0 0 var(--dash-maint);
+    padding-left: calc(.5rem + 4px);
+}
+
+/* Reservations the logged-in user can use */
+.badge-usable {
+    background-color: var(--bs-success-bg-subtle);
+    color: var(--bs-success-text-emphasis);
+    border: 1px solid var(--bs-success-border-subtle);
+}
+
 .card.border-maint {
     border-color: var(--dash-maint);
 }

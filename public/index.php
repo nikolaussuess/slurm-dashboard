@@ -984,7 +984,7 @@ if( isset($_SESSION['USER']) ){
                 $cache = \cache\CacheWrapper::getInstance();
                 $cache->delete("slurm/" . $dao::api_version . "/jobs"); // Delete cached entry because we KNOW that it has changed.
                 $cache->delete("slurm/" . $dao::api_version . "/job/" . $job_id); // Delete cached entry because we KNOW that it has changed.
-                $contents .= \view\actions\get_slurm_queue($dao->get_jobs(), 0, $csp_nonce);
+                $contents .= \view\actions\get_slurm_queue($dao->get_jobs(), FALSE, $csp_nonce);
             }
             break;
 
@@ -1099,7 +1099,7 @@ if( isset($_SESSION['USER']) ){
                 $cache = \cache\CacheWrapper::getInstance();
                 $cache->delete("slurm/" . $dao::api_version . "/jobs"); // Delete cached entry because we KNOW that it has changed.
                 $cache->delete("slurm/" . $dao::api_version . "/job/" . $job_id); // Delete cached entry because we KNOW that it has changed.
-                $contents .= \view\actions\get_slurm_queue($dao->get_jobs(), 0, $csp_nonce);
+                $contents .= \view\actions\get_slurm_queue($dao->get_jobs(), FALSE, $csp_nonce);
             }
             break;
 

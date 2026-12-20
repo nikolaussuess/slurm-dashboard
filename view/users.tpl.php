@@ -225,8 +225,8 @@ EOF;
  * Orders accounts depth-first along the account hierarchy, siblings alphabetically.
  * @param array $accounts Account names to order.
  * @param array $parents Map of account name => parent account name.
- * @return array List of [account name, depth] pairs. Accounts whose parent is unknown or not in
- *               $accounts are treated as top-level accounts (depth 0).
+ * @return array List of [account name, guides] pairs, see add_account_subtree() for guides. Accounts
+ *               whose parent is unknown or not in $accounts are treated as top-level accounts.
  */
 function sort_accounts_hierarchically(array $accounts, array $parents): array {
     $is_listed = array_fill_keys($accounts, TRUE);
@@ -243,13 +243,13 @@ function sort_accounts_hierarchically(array $accounts, array $parents): array {
     sort($roots, SORT_STRING);
     $result = [];
     foreach ($roots as $root)
-        add_account_subtree($root, 0, $children, $result);
+        add_account_subtree($root, [], $children, $result);
 
     // Accounts in a parent cycle are never reached from a root: append them flat
     $reached = array_column($result, 0);
     foreach ($accounts as $account) {
         if (!in_array($account, $reached, TRUE))
-            $result[] = [$account, 0];
+            $result[] = [$account, []];
     }
     return $result;
 }
@@ -257,16 +257,39 @@ function sort_accounts_hierarchically(array $accounts, array $parents): array {
 /**
  * Appends an account and, recursively, its children (alphabetically) to the result list.
  * @param string $account Account name.
- * @param int $depth Depth of the account in the hierarchy.
+ * @param bool[] $guides One entry per hierarchy level below the top level (so its length is the
+ *                      depth of the account): TRUE if the ancestor on that level (the last entry:
+ *                      the account itself) has further siblings below it, i.e. the tree line continues.
  * @param array $children Map of account name => list of child account names.
- * @param array $result List of [account name, depth] pairs to append to (by reference).
+ * @param array $result List of [account name, guides] pairs to append to (by reference).
  */
-function add_account_subtree(string $account, int $depth, array $children, array &$result): void {
-    $result[] = [$account, $depth];
+function add_account_subtree(string $account, array $guides, array $children, array &$result): void {
+    $result[] = [$account, $guides];
     $kids = $children[$account] ?? [];
     sort($kids, SORT_STRING);
-    foreach ($kids as $child)
-        add_account_subtree($child, $depth + 1, $children, $result);
+    foreach ($kids as $i => $child)
+        add_account_subtree($child, [...$guides, $i < count($kids) - 1], $children, $result);
+}
+
+/**
+ * Renders a table cell with tree lines for an account in the account hierarchy.
+ * @param bool[] $guides Tree line flags of the account, as returned by sort_accounts_hierarchically().
+ * @param string $content HTML content of the cell (already escaped).
+ * @return string Rendered <td> element.
+ */
+function get_account_tree_cell(array $guides, string $content): string {
+    $depth = count($guides);
+    $lines = '';
+    foreach ($guides as $level => $continues) {
+        $left = "calc(var(--tree-pad) + {$level} * var(--tree-indent))";
+        // Vertical line to the siblings below (on the last level, it turns the branch into a "├")
+        if ($continues)
+            $lines .= '<span class="tree-line" style="left: ' . $left . '"></span>';
+        if ($level === $depth - 1)
+            $lines .= '<span class="tree-branch" style="left: ' . $left . '"></span>';
+    }
+    return '<td class="account-tree" style="padding-left: calc(var(--tree-pad) + ' . $depth . ' * var(--tree-indent))">'
+        . $lines . $content . '</td>';
 }
 
 /**
@@ -299,7 +322,7 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts, arr
         . '<th>Account</th>'
         . '</tr></thead><tbody>';
 
-    foreach (sort_accounts_hierarchically($all_accounts, $account_parents) as [$account, $depth]) {
+    foreach (sort_accounts_hierarchically($all_accounts, $account_parents) as [$account, $guides]) {
         $account_e  = htmlspecialchars($account, ENT_QUOTES, 'UTF-8');
         // The default account is always treated as enabled (radio implies assignment).
         $enabled    = in_array($account, $current_accounts, TRUE) || ($account === $current_default_acc);
@@ -312,9 +335,7 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts, arr
 
         $table .= '<tr>'
             . '<td class="text-center">' . $radio . '</td>'
-            . '<td><label class="form-check-label" style="padding-left: ' . (1.5 * $depth) . 'rem">'
-            . ($depth > 0 ? '<span class="text-body-secondary">&#x2514;</span> ' : '')
-            . $checkbox . ' ' . $account_e . '</label></td>'
+            . get_account_tree_cell($guides, '<label class="form-check-label">' . $checkbox . ' ' . $account_e . '</label>')
             . '</tr>';
     }
 

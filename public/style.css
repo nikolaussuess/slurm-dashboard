@@ -800,3 +800,28 @@ footer {
 .unusable-nodes-toggle:not(.collapsed) .label-more {
     display: none;
 }
+
+/* Account hierarchy: tree lines drawn with borders so they connect across table rows */
+.account-tree {
+    --tree-pad: .5rem;    /* cell padding of .table */
+    --tree-indent: 1.5rem;
+    position: relative;
+}
+.table-sm .account-tree {
+    --tree-pad: .25rem;   /* cell padding of .table-sm */
+}
+.account-tree .tree-line,
+.account-tree .tree-branch {
+    position: absolute;
+    top: -1px;            /* bridge the row border */
+    margin-left: .4rem;
+    border-left: 1px solid var(--bs-secondary-color);
+}
+.account-tree .tree-line {
+    bottom: 0;
+}
+.account-tree .tree-branch {
+    height: calc(50% + 1px);
+    width: calc(var(--tree-indent) - .6rem);
+    border-bottom: 1px solid var(--bs-secondary-color);
+}

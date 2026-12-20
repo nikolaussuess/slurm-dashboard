@@ -31,7 +31,7 @@ function get_accounts_list(array $accounts, array $account_parents): string {
 EOF;
 
     $accounts_by_name = array_column($accounts, NULL, 'name');
-    foreach (sort_accounts_hierarchically(array_keys($accounts_by_name), $account_parents) as [$account, $depth]) {
+    foreach (sort_accounts_hierarchically(array_keys($accounts_by_name), $account_parents) as [$account, $guides]) {
         $account_arr = $accounts_by_name[$account];
         $deleted  = in_array('DELETED', $account_arr['flags'] ?? [], TRUE);
         $name_e   = htmlspecialchars($account_arr['name'], ENT_QUOTES, 'UTF-8');
@@ -43,10 +43,9 @@ EOF;
         else
             $contents .= '<tr>';
 
-        $contents .= '<td><span style="padding-left: ' . (1.5 * $depth) . 'rem">'
-            . ($depth > 0 ? '<span class="text-body-secondary">&#x2514;</span> ' : '') . '</span>'
-            . '<a href="?action=accounts&account_name=' . $name_e . '">' . $name_e . '</a>'
-            . ($deleted ? ' <em>(deleted)</em>' : '') . '</td>';
+        $contents .= get_account_tree_cell($guides,
+            '<a href="?action=accounts&account_name=' . $name_e . '">' . $name_e . '</a>'
+            . ($deleted ? ' <em>(deleted)</em>' : ''));
         $contents .= '<td>' . $desc_e . '</td>';
         $contents .= '<td>' . $org_e . '</td>';
         $contents .= '<td>';

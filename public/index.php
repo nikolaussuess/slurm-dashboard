@@ -577,27 +577,14 @@ if( isset($_SESSION['USER']) ){
             break;
 
         case 'reservations':
+            // Visible to all users; only Slurm administrators can manage reservations.
             $title = 'Reservations';
-
-            if( ! \auth\current_user_is_privileged() ){
-                http_response_code(403);
-                $contents .= "403 Forbidden.<br>";
-                $contents .= "Only admins are allowed to list reservations.";
-                break;
-            }
 
             $contents .= \view\actions\get_reservations($dao->get_reservations(), \view\actions\get_manage_reservations_disabled_reason($dao));
             break;
 
         case 'reservation':
             $title = 'Reservation';
-
-            if( ! \auth\current_user_is_privileged() ){
-                http_response_code(403);
-                $contents .= "403 Forbidden.<br>";
-                $contents .= "Only admins are allowed to view reservations.";
-                break;
-            }
             $reservation = \view\actions\get_requested_reservation($dao);
             if( $reservation === NULL )
                 break;
@@ -819,10 +806,9 @@ if( isset($_SESSION['USER']) ){
 
 <?php if(isset($_SESSION['USER'])):
     $nav_items = ['usage' => 'Cluster Usage', 'jobs' => 'Queue', 'job_history' => 'Job history'];
-    if( \auth\current_user_is_privileged() ) {
+    if( \auth\current_user_is_privileged() )
         $nav_items['users'] = 'Users';
-        $nav_items['reservations'] = 'Reservations';
-    }
+    $nav_items['reservations'] = 'Reservations';
 
     // Pages without an own menu entry highlight the entry they belong to.
     // $action is not a string for requests like ?action[]=x.

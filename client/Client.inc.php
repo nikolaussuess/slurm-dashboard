@@ -75,17 +75,28 @@ interface Client{
     function get_account_list(): array;
 
     /**
-     * Returns all Slurm accounts with full details (name, description, organization, coordinators, flags).
-     * @return array Array of raw slurmdb account objects.
+     * Returns all Slurm accounts with full details.
+     * @return array List of accounts, each in the format described in get_account().
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      */
     function get_accounts(): array;
 
     /**
      * Returns details about a specific Slurm account.
      * @param string $account_name Account name to look up.
-     * @return array Raw slurmdb response with 'accounts' key.
+     * @return ?array NULL if the account does not exist, an associative array otherwise:
+     * <pre>
+     * array(
+     * 'name'         => $json_account['name'],
+     * 'description'  => $json_account['description'] ?? '',
+     * 'organization' => $json_account['organization'] ?? '',
+     * 'coordinators' => string[] (user names of the coordinators),
+     * 'flags'        => $json_account['flags'] ?? [],
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      */
-    function get_account(string $account_name): array;
+    function get_account(string $account_name): ?array;
 
     /**
      * Returns the account-level association for a given account (user field is empty).
@@ -242,16 +253,34 @@ interface Client{
      * Queries information about user $user_name from slurmdb.
      * @param string $user_name The user to search for.
      * @param bool $with_deleted Whether deleted users should be queried, too (default FALSE).
-     * @return array Infos about the user.
+     * @return ?array NULL if the user does not exist (or is deleted and $with_deleted is FALSE), an associative array otherwise:
+     * <pre>
+     * array(
+     * 'name'                => $json_user['name'],
+     * 'administrator_level' => $json_user['administrator_level'][0] ?? 'None', // 'None', 'Operator' or 'Administrator'
+     * 'default_account'     => ?string,
+     * 'default_qos'         => ?string,
+     * 'flags'               => $json_user['flags'] ?? [], // e.g. ['DELETED']
+     * 'associations'        => array(
+     *     array(
+     *     'id'      => (int)$json_assoc['id'],
+     *     'account' => $json_assoc['account'],
+     *     'cluster' => $json_assoc['cluster'] ?? '',
+     *     'flags'   => $json_assoc['flags'] ?? [],
+     *     ), ...
+     * ),
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      * @unstable
      */
-    function get_user(string $user_name, bool $with_deleted = FALSE) : array;
+    function get_user(string $user_name, bool $with_deleted = FALSE) : ?array;
 
     /**
      * Get a list of all slurm users from slurmdb, including their associations.
      * @param bool $with_deleted Whether deleted users are included. Note: with TRUE, the associations
      *                           also contain soft-deleted ones, without any flag marking them as deleted.
-     * @return array of slurm users.
+     * @return array List of users, each in the format described in get_user().
      * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      * @unstable
      */

@@ -237,12 +237,44 @@ abstract class AbstractClient implements Client {
             );
         }
 
-        return $json['accounts'] ?? [];
+        $accounts = [];
+        foreach ($json['accounts'] ?? [] as $json_account) {
+            $accounts[] = array(
+                'name'         => $json_account['name'],
+                'description'  => $json_account['description'] ?? '',
+                'organization' => $json_account['organization'] ?? '',
+                'coordinators' => array_map(fn($c) => $c['name'] ?? $c['user'] ?? '', $json_account['coordinators'] ?? []),
+                'flags'        => $json_account['flags'] ?? [],
+            );
+        }
+        return $accounts;
     }
 
-    function get_account(string $account_name): array {
-        // TODO
-        return RequestFactory::newRequest()->request_json("account/{$account_name}", 'slurmdb', static::api_version);
+    /** @inheritDoc */
+    function get_account(string $account_name): ?array {
+        $json = RequestFactory::newRequest()->request_json("account/{$account_name}", 'slurmdb', static::api_version);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/account/{$account_name}: ");
+
+        if( ! array_key_exists('accounts', $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve account $account_name from slurmdbd: ",
+                TRUE,
+                "Response of GET /slurmdb/account/{$account_name} does not contain a 'accounts' key."
+            );
+        }
+
+        $json_account = $json['accounts'][0] ?? NULL;
+        if ($json_account === NULL)
+            return NULL;
+
+        return array(
+            'name'         => $json_account['name'],
+            'description'  => $json_account['description'] ?? '',
+            'organization' => $json_account['organization'] ?? '',
+            'coordinators' => array_map(fn($c) => $c['name'] ?? $c['user'] ?? '', $json_account['coordinators'] ?? []),
+            'flags'        => $json_account['flags'] ?? [],
+        );
     }
 
     function get_account_users(string $account_name): array {
@@ -659,7 +691,7 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
-    function get_user(string $user_name, bool $with_deleted = FALSE) : array {
+    function get_user(string $user_name, bool $with_deleted = FALSE) : ?array {
         $parameters = '?with_assocs';
         if($with_deleted)
             $parameters .= '&with_deleted';
@@ -677,8 +709,24 @@ abstract class AbstractClient implements Client {
             );
         }
 
-        // TODO: We should not just return the original array ...
-        return $json;
+        $json_user = $json['users'][0] ?? NULL;
+        if ($json_user === NULL)
+            return NULL;
+
+        return array(
+            'name'                => $json_user['name'],
+            // Slurm sets only one administrator level, although it is returned as an array
+            'administrator_level' => $json_user['administrator_level'][0] ?? 'None',
+            'default_account'     => ($json_user['default']['account'] ?? '') !== '' ? $json_user['default']['account'] : NULL,
+            'default_qos'         => ($json_user['default']['qos'] ?? '') !== '' ? $json_user['default']['qos'] : NULL,
+            'flags'               => $json_user['flags'] ?? [],
+            'associations'        => array_map(fn($a) => array(
+                'id'      => (int)$a['id'],
+                'account' => $a['account'],
+                'cluster' => $a['cluster'] ?? '',
+                'flags'   => $a['flags'] ?? [],
+            ), $json_user['associations'] ?? []),
+        );
     }
 
     /** @inheritDoc */
@@ -698,7 +746,25 @@ abstract class AbstractClient implements Client {
                 "Response of GET /slurmdb/users{$parameters} does not contain a 'users' key."
             );
         }
-        return $json['users'];
+
+        $users = [];
+        foreach ($json['users'] as $json_user) {
+            $users[] = array(
+                'name'                => $json_user['name'],
+                // Slurm sets only one administrator level, although it is returned as an array
+                'administrator_level' => $json_user['administrator_level'][0] ?? 'None',
+                'default_account'     => ($json_user['default']['account'] ?? '') !== '' ? $json_user['default']['account'] : NULL,
+                'default_qos'         => ($json_user['default']['qos'] ?? '') !== '' ? $json_user['default']['qos'] : NULL,
+                'flags'               => $json_user['flags'] ?? [],
+                'associations'        => array_map(fn($a) => array(
+                    'id'      => (int)$a['id'],
+                    'account' => $a['account'],
+                    'cluster' => $a['cluster'] ?? '',
+                    'flags'   => $a['flags'] ?? [],
+                ), $json_user['associations'] ?? []),
+            );
+        }
+        return $users;
     }
 
 

@@ -361,8 +361,7 @@ if( isset($_SESSION['USER']) ){
                 }
 
                 // Block re-adding an active user; allow re-adding a deleted one via create_user().
-                $existing      = $dao->get_user($new_username, TRUE);
-                $existing_user = $existing['users'][0] ?? NULL;
+                $existing_user = $dao->get_user($new_username, TRUE);
                 if ($existing_user !== NULL) {
                     $is_deleted = in_array('DELETED', $existing_user['flags'] ?? [], TRUE);
                     if (!$is_deleted) {
@@ -387,8 +386,8 @@ if( isset($_SESSION['USER']) ){
                     // user's SOFT-DELETED associations (e.g. accounts the user had before being deleted),
                     // and in data_parser v0.0.43 they carry no flag that marks them as deleted.
                     $created = $dao->get_user($new_username);
-                    if (!empty($created['users']))
-                        $contents .= \view\actions\get_user($new_username, $created['users'][0], $dao->get_fairshare($new_username));
+                    if ($created !== NULL)
+                        $contents .= \view\actions\get_user($new_username, $created, $dao->get_fairshare($new_username));
                     else
                         $contents .= \view\actions\get_users($dao->get_users(), $dao->get_users(FALSE), $csp_nonce);
                 } else {
@@ -473,13 +472,12 @@ if( isset($_SESSION['USER']) ){
                 $edit_username = $_GET['user_name'];
 
                 // Load current user data so the form can be pre-filled and old associations are known.
-                $edit_user_slurm = $dao->get_user($edit_username, TRUE);
-                if (empty($edit_user_slurm['users'])) {
+                $edit_user_arr = $dao->get_user($edit_username, TRUE);
+                if ($edit_user_arr === NULL) {
                     http_response_code(404);
                     addError("User " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8') . " not found.");
                     break;
                 }
-                $edit_user_arr = $edit_user_slurm['users'][0];
 
                 if (in_array('DELETED', $edit_user_arr['flags'] ?? [], TRUE)) {
                     http_response_code(409);
@@ -494,8 +492,8 @@ if( isset($_SESSION['USER']) ){
                 // associations are returned too (without any deleted marker in v0.0.43), so they would
                 // show up as assigned accounts and save_user() would try to delete them again.
                 $edit_user_active = $dao->get_user($edit_username);
-                if (!empty($edit_user_active['users']))
-                    $edit_user_arr = $edit_user_active['users'][0];
+                if ($edit_user_active !== NULL)
+                    $edit_user_arr = $edit_user_active;
 
                 $title = "Edit user " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8');
 
@@ -568,8 +566,7 @@ if( isset($_SESSION['USER']) ){
                     $cache->delete("slurmdb/" . $dao::api_version . "/user/{$edit_username}?with_assocs&with_deleted");
                     // Re-fetch updated user data to show the refreshed profile.
                     // Without with_deleted, so that soft-deleted associations are not shown as active.
-                    $updated = $dao->get_user($edit_username);
-                    $contents .= \view\actions\get_user($edit_username, $updated['users'][0], $dao->get_fairshare($edit_username));
+                    $contents .= \view\actions\get_user($edit_username, $dao->get_user($edit_username), $dao->get_fairshare($edit_username));
                 } else {
                     addError("Something went wrong when updating user " . htmlspecialchars($edit_username, ENT_QUOTES, 'UTF-8') . ".");
                     // Re-show the form with the current (pre-save) data so the admin can retry.
@@ -604,21 +601,19 @@ if( isset($_SESSION['USER']) ){
                     break;
                 }
                 $user_slurm = $dao->get_user($user_name, TRUE);
-                if(empty($user_slurm['users'])){
+                if($user_slurm === NULL){
                     http_response_code(404);
                     addError("User " . htmlspecialchars($user_name, ENT_QUOTES, 'UTF-8') . " does not exist.");
                     break;
                 }
-
-                $user_slurm = $user_slurm['users'][0];
 
                 // with_deleted is needed so that deleted users can still be viewed (404 otherwise).
                 // For an ACTIVE user, reload without with_deleted: otherwise soft-deleted associations
                 // (e.g. accounts from before a delete/re-add) are listed as if they were active.
                 if (!in_array('DELETED', $user_slurm['flags'] ?? [], TRUE)) {
                     $user_slurm_active = $dao->get_user($user_name);
-                    if (!empty($user_slurm_active['users']))
-                        $user_slurm = $user_slurm_active['users'][0];
+                    if ($user_slurm_active !== NULL)
+                        $user_slurm = $user_slurm_active;
                 }
 
                 try {
@@ -676,8 +671,7 @@ if( isset($_SESSION['USER']) ){
 
                 // Guard against overwriting an active account.
                 $existing       = $dao->get_account($new_account_name);
-                $already_exists = !empty($existing['accounts']) &&
-                    !in_array('DELETED', $existing['accounts'][0]['flags'] ?? [], TRUE);
+                $already_exists = $existing !== NULL && !in_array('DELETED', $existing['flags'], TRUE);
                 if ($already_exists) {
                     http_response_code(409);
                     addError("Account " . htmlspecialchars($new_account_name, ENT_QUOTES, 'UTF-8') . " already exists. Use the edit form to modify it.");
@@ -723,8 +717,8 @@ if( isset($_SESSION['USER']) ){
                     // The existence check above has cached the (empty) response for the new account.
                     $cache->delete("slurmdb/" . $dao::api_version . "/account/{$new_account_name}");
                     $created = $dao->get_account($new_account_name);
-                    if (!empty($created['accounts']))
-                        $contents .= \view\actions\get_account_view($new_account_name, $created['accounts'][0],
+                    if ($created !== NULL)
+                        $contents .= \view\actions\get_account_view($new_account_name, $created,
                             $dao->get_account_root_association($new_account_name),
                             $dao->get_account_users($new_account_name));
                     else
@@ -758,13 +752,12 @@ if( isset($_SESSION['USER']) ){
                 }
                 $edit_account_name = $_GET['account_name'];
 
-                $edit_account_data = $dao->get_account($edit_account_name);
-                if (empty($edit_account_data['accounts'])) {
+                $edit_account_arr = $dao->get_account($edit_account_name);
+                if ($edit_account_arr === NULL) {
                     http_response_code(404);
                     addError("Account " . htmlspecialchars($edit_account_name, ENT_QUOTES, 'UTF-8') . " not found.");
                     break;
                 }
-                $edit_account_arr  = $edit_account_data['accounts'][0];
                 $edit_root_assoc   = $dao->get_account_root_association($edit_account_name);
                 $title             = "Edit account " . htmlspecialchars($edit_account_name, ENT_QUOTES, 'UTF-8');
 
@@ -823,8 +816,8 @@ if( isset($_SESSION['USER']) ){
                     $cache->delete("slurmdb/" . $dao::api_version . "/account/{$edit_account_name}");
                     $cache->delete("slurmdb/" . $dao::api_version . "/associations?account=" . urlencode($edit_account_name) . "&cluster=" . urlencode(config('CLUSTER_NAME')));
                     $updated = $dao->get_account($edit_account_name);
-                    if (!empty($updated['accounts']))
-                        $contents .= \view\actions\get_account_view($edit_account_name, $updated['accounts'][0],
+                    if ($updated !== NULL)
+                        $contents .= \view\actions\get_account_view($edit_account_name, $updated,
                             $dao->get_account_root_association($edit_account_name),
                             $dao->get_account_users($edit_account_name));
                     else
@@ -910,13 +903,13 @@ if( isset($_SESSION['USER']) ){
                     break;
                 }
                 $account_data = $dao->get_account($account_name);
-                if (empty($account_data['accounts'])) {
+                if ($account_data === NULL) {
                     http_response_code(404);
                     addError("Account " . htmlspecialchars($account_name, ENT_QUOTES, 'UTF-8') . " not found.");
                     break;
                 }
                 $title    = 'Account ' . htmlspecialchars($account_name, ENT_QUOTES, 'UTF-8');
-                $contents .= \view\actions\get_account_view($account_name, $account_data['accounts'][0],
+                $contents .= \view\actions\get_account_view($account_name, $account_data,
                     $dao->get_account_root_association($account_name),
                     $dao->get_account_users($account_name));
             }

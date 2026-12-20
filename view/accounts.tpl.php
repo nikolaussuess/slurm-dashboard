@@ -100,7 +100,7 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
     $coordinators = $account_arr['coordinators'] ?? [];
     if (!empty($coordinators)) {
         $coord_names = array_map(
-            fn($c) => htmlspecialchars($c['name'] ?? $c['user'] ?? '', ENT_QUOTES, 'UTF-8'),
+            fn($c) => htmlspecialchars($c, ENT_QUOTES, 'UTF-8'),
             $coordinators
         );
         $contents .= '<tr><th>Coordinators</th><td>' . implode(', ', $coord_names) . '</td></tr>';

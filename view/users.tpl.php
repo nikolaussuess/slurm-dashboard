@@ -168,21 +168,21 @@ EOF;
                 $contents .= '<li class="text-secondary" title="Deleted association"><span class="text-danger">X</span> ' . $account_e . '</li>';
             // The default account is stored per cluster, but only the one of slurmrestd's local cluster
             // (= CLUSTER_NAME) is returned. So only mark it on that cluster (same as in get_user()).
-            elseif(is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account']
+            elseif($assoc['account'] === $user_arr['default_account']
                    && ($assoc['cluster'] ?? '') === config('CLUSTER_NAME'))
                 $contents .= '<li><b title="Default account">' . $account_e . '</b> (default)</li>';
             else
                 $contents .= '<li>' . $account_e . '</li>';
         }
         $contents .=           "</ul></td>";
-        if( implode(", ", $user_arr['administrator_level'] ?? []) == 'None' && in_array($user_arr['name'], config('PRIV_USERS')))
+        if( $user_arr['administrator_level'] == 'None' && in_array($user_arr['name'], config('PRIV_USERS')))
             $contents .=    "<td title='Web administrators have extended permissions in the dashboard but not in SLURM itself.'>Web admin</td>";
-        elseif( implode(", ", $user_arr['administrator_level'] ?? []) == 'Administrator')
+        elseif( $user_arr['administrator_level'] == 'Administrator')
             $contents .=    '<td title="Admin on the whole SLURM cluster.">Slurm admin</td>';
-        elseif( implode(", ", $user_arr['administrator_level'] ?? []) == 'None')
+        elseif( $user_arr['administrator_level'] == 'None')
             $contents .=    '<td title="Normal user">-</td>';
         else
-            $contents .=    "<td>" . htmlspecialchars(implode(", ", $user_arr['administrator_level'] ?? []), ENT_QUOTES, 'UTF-8') . "</td>";
+            $contents .=    "<td>" . htmlspecialchars($user_arr['administrator_level'], ENT_QUOTES, 'UTF-8') . "</td>";
 
         // LDAP
         if( ! \auth\LDAP::is_supported() || $user_arr['name'] == "root" || $ldap_client === NULL ){
@@ -307,9 +307,8 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts, arr
     $current_accounts    = [];
 
     if ($is_edit && $user_arr !== NULL) {
-        $current_default_acc = $user_arr['default']['account'] ?? '';
-        // administrator_level is an array; take the first entry (Slurm only sets one).
-        $current_admin_level = $user_arr['administrator_level'][0] ?? 'None';
+        $current_default_acc = $user_arr['default_account'] ?? '';
+        $current_admin_level = $user_arr['administrator_level'];
         foreach ($user_arr['associations'] as $assoc)
             $current_accounts[] = $assoc['account'];
     }
@@ -431,7 +430,7 @@ function get_user(string $user_name, array $user_arr, array $shares) : string {
         // The default account is stored per cluster, but GET /user/{name} returns only ONE default:
         // the one of slurmrestd's local cluster (= CLUSTER_NAME). Only mark it on that cluster,
         // otherwise an association with the same account name on another cluster is marked as well.
-        $is_default    = is_array($user_arr['default']) && $assoc['account'] == $user_arr['default']['account']
+        $is_default    = $assoc['account'] === $user_arr['default_account']
                          && ($assoc['cluster'] ?? '') === config('CLUSTER_NAME');
 
         if ($assoc_deleted) {
@@ -446,14 +445,14 @@ function get_user(string $user_name, array $user_arr, array $shares) : string {
     }
 
     // Admin privileges
-    if( implode(", ", $user_arr['administrator_level'] ?? []) == 'None' && in_array($user_arr['name'], config('PRIV_USERS')))
+    if( $user_arr['administrator_level'] == 'None' && in_array($user_arr['name'], config('PRIV_USERS')))
         $admin_privs =    "<span title='Web administrators have extended permissions in the dashboard but not in SLURM itself.'>&#x1F3E2; Web admin</span>";
-    elseif( implode(", ", $user_arr['administrator_level'] ?? []) == 'Administrator')
+    elseif( $user_arr['administrator_level'] == 'Administrator')
         $admin_privs =    '<span title="Admin on the whole SLURM cluster.">&#128273; Slurm admin</span>';
-    elseif( implode(", ", $user_arr['administrator_level'] ?? []) == 'None')
+    elseif( $user_arr['administrator_level'] == 'None')
         $admin_privs =    '<span title="Normal user">-</span>';
     else
-        $admin_privs =    htmlspecialchars(implode(", ", $user_arr['administrator_level'] ?? []), ENT_QUOTES, 'UTF-8');
+        $admin_privs =    htmlspecialchars($user_arr['administrator_level'], ENT_QUOTES, 'UTF-8');
 
     // retrieve LDAP data
     $ldap_client = NULL;
@@ -588,8 +587,8 @@ EOF;
 
     $templateBuilder->setParam("STATUS", $status);
     $templateBuilder->setParam("ACCOUNTS", $accounts);
-    $templateBuilder->setParam("DEFAULT_ACCOUNT", htmlspecialchars(is_array($user_arr['default']) ? $user_arr['default']['account'] : '', ENT_QUOTES, 'UTF-8'));
-    $templateBuilder->setParam("DEFAULT_QOS", htmlspecialchars($user_arr['default']['qos'] ?? 'N/A', ENT_QUOTES, 'UTF-8'));
+    $templateBuilder->setParam("DEFAULT_ACCOUNT", htmlspecialchars($user_arr['default_account'] ?? '', ENT_QUOTES, 'UTF-8'));
+    $templateBuilder->setParam("DEFAULT_QOS", htmlspecialchars($user_arr['default_qos'] ?? 'N/A', ENT_QUOTES, 'UTF-8'));
     $templateBuilder->setParam("PRIVILEGES", $admin_privs);
 
     $templateBuilder->setParam("FAIRSHARE", $fairshare_table);

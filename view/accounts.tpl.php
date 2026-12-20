@@ -118,11 +118,12 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
 
     // Limits: only the ones that are set. Grp* apply to the whole account, Max* are inherited by its users.
     $limits = array_filter($root_assoc['limits'] ?? [], fn($v) => $v !== NULL);
-    $contents .= '<h5 class="mt-4">Limits</h5>';
+    // Foldable cards like the sections of the job detail page: limits open, users closed
+    $contents .= '<details class="card job-section mt-4 mb-3" style="max-width: 600px" open><summary class="card-header">Limits</summary>';
     if (empty($limits)) {
-        $contents .= '<p class="text-muted">No limits are set for this account.</p>';
+        $contents .= '<div class="card-body"><p class="text-muted mb-0">No limits are set for this account.</p></div>';
     } else {
-        $contents .= '<table class="table table-bordered" style="max-width: 600px">';
+        $contents .= '<table class="table">';
         foreach (array(
             'Account total (Grp*)' => array(
                 'grp_jobs' => 'GrpJobs', 'grp_submit_jobs' => 'GrpSubmitJobs', 'grp_jobs_accrue' => 'GrpJobsAccrue',
@@ -151,19 +152,21 @@ function get_account_view(string $account_name, array $account_arr, ?array $root
         }
         $contents .= '</table>';
     }
+    $contents .= '</details>';
 
-    $contents .= '<h5 class="mt-4">Users</h5>';
+    $contents .= '<details class="card job-section mb-3" style="max-width: 600px"><summary class="card-header">Users (' . count($account_users) . ')</summary>'
+        . '<div class="card-body">';
     if (empty($account_users)) {
-        $contents .= '<p class="text-muted">No users are associated with this account.</p>';
+        $contents .= '<p class="text-muted mb-0">No users are associated with this account.</p>';
     } else {
-        $contents .= '<ul>';
+        $contents .= '<ul class="mb-0">';
         foreach ($account_users as $user) {
             $contents .= '<li>' . link_user($user) . '</li>';
         }
         $contents .= '</ul>';
     }
 
-    return $contents;
+    return $contents . '</div></details>';
 }
 
 /**

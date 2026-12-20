@@ -851,3 +851,87 @@ footer {
 #reservation-table .reservation-flags {
     max-width: 11rem;
 }
+
+/* Scheduled maintenances banner: collapsed to one line, details on click */
+.maint-banner {
+    background-color: var(--dash-maint-bg);
+    border: 1px solid var(--dash-maint);
+    border-left-width: 4px;
+    color: var(--bs-body-color);
+    overflow: hidden;
+}
+
+.maint-banner-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .75rem;
+    width: 100%;
+    padding: .6rem 1rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+}
+
+.maint-banner-toggle:focus-visible {
+    outline: 2px solid var(--dash-maint);
+    outline-offset: -2px;
+}
+
+.maint-banner-next {
+    color: var(--bs-secondary-color);
+    font-size: .9rem;
+}
+
+/* Chevron that points down when collapsed and up when expanded */
+.maint-banner-chevron::before {
+    content: "";
+    display: inline-block;
+    width: .55rem;
+    height: .55rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: translateY(-25%) rotate(45deg);
+    transition: transform .2s;
+}
+
+.maint-banner-toggle:not(.collapsed) .maint-banner-chevron::before {
+    transform: translateY(25%) rotate(-135deg);
+}
+
+.maint-banner-body {
+    padding: .1rem 1rem 1rem;
+    border-top: 1px solid var(--dash-maint);
+}
+
+.maint-list {
+    margin: .75rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.maint-list > li + li {
+    margin-top: .4rem;
+}
+
+.maint-list > li::marker {
+    color: var(--dash-maint);
+}
+
+.maint-dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+    margin-top: .25rem;
+}
+
+.maint-date, .maint-date-more {
+    background-color: var(--bs-body-bg);
+    color: var(--bs-body-color);
+    border: 1px solid var(--dash-maint);
+    font-weight: 500;
+}
+
+.maint-date-more {
+    border-style: dashed;
+}

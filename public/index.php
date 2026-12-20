@@ -118,10 +118,9 @@ if( isset($_SESSION['USER']) ){
     $action = $_GET['action'] ?? "usage";
     if( $action == "login") $action = "usage";
 
-    // Show maintenance dates if there are some
-    $maintenances = $dao->get_maintenances();
-    $contents .= \view\maintenances\get_maintenances($maintenances);
-    // END of maintenance
+    // The maintenance banner is inserted here after the action has run, so that it already
+    // reflects reservations that the action has just created, changed or deleted.
+    $maintenances_position = strlen($contents);
 
     switch($action){
 
@@ -771,6 +770,9 @@ if( isset($_SESSION['USER']) ){
             $title = '404 Not Found';
             $contents .= "404 Not Found.";
     }
+
+    // Show maintenance dates if there are some
+    $contents = substr_replace($contents, \view\maintenances\get_maintenances($dao->get_maintenances()), $maintenances_position, 0);
 } // endif user_is_logged_in()
 ?>
 

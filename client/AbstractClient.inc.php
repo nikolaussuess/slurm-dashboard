@@ -482,16 +482,16 @@ abstract class AbstractClient implements Client {
 
     /** @inheritDoc */
     function get_maintenances() : array {
-        $raw_array = $this->_get_reservations_raw();
-
         // We silently ignore an error here and just log.
-        if($raw_array == NULL || ! isset($raw_array['reservations']) ) {
-            log_msg("GET /reservations: 'reservations' key missing. " . $this->_response_debug_info($raw_array ?? []));
+        try {
+            return array_values(array_filter(
+                $this->get_reservations(),
+                fn($res) => in_array('MAINT', $res['flags'], TRUE)
+            ));
+        } catch (RequestFailedException $e) {
+            log_msg("GET /reservations: could not retrieve maintenances: " . $e->getMessage());
             return array();
         }
-        return array_filter($raw_array['reservations'], function ($res){
-            return isset($res['flags']) && in_array("MAINT", $res['flags']);
-        });
     }
 
     /** @inheritDoc */

@@ -233,9 +233,9 @@ interface Client{
     function get_node_info(string $nodename) : array;
 
     /**
-     * List of scheduled maintenances.
-     * @return array Array of maintenances.
-     * @note Silently ignores request fails and errors.
+     * List of maintenance reservations, i.e. reservations with the flag MAINT.
+     * @return array Maintenance reservations in the format of get_reservations(); empty if the request fails.
+     * @note Silently ignores request fails and errors (they are only logged), since the banner is shown on every page.
      * @unstable
      */
     function get_maintenances() : array;

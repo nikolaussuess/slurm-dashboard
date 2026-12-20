@@ -226,8 +226,10 @@ abstract class AbstractClient implements Client {
 
     /** @inheritDoc */
     function get_partitions(): array {
-        # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions
-        $json = RequestFactory::newRequest()->request_json("partitions", 'slurm', static::api_version, 60);
+        # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions?flags=ALL
+        // flags=ALL: Without it, hidden partitions are only returned to users that may use them. The response
+        // is cached for all users, so it would then depend on the user that happened to fill the cache.
+        $json = RequestFactory::newRequest()->request_json("partitions?flags=ALL", 'slurm', static::api_version, 60);
         log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurm/partitions: ");
         if ( ! array_key_exists('partitions', $json) || (empty($json['partitions']) && ! empty($json['errors'])) ) {
             $this->_throw_RequestFailedException_on_error(
@@ -528,8 +530,10 @@ abstract class AbstractClient implements Client {
 
     /** @inheritDoc */
     function get_partition_list(): array {
-        # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions
-        $json = RequestFactory::newRequest()->request_json("partitions", 'slurm', static::api_version, 900);
+        # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions?flags=ALL
+        // flags=ALL: Without it, hidden partitions are only returned to users that may use them. The response
+        // is cached for all users, so it would then depend on the user that happened to fill the cache.
+        $json = RequestFactory::newRequest()->request_json("partitions?flags=ALL", 'slurm', static::api_version, 900);
         log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurm/partitions: ");
         if ( ! array_key_exists('partitions', $json) || empty($json['partitions']) ) {
             $this->_throw_RequestFailedException_on_error(

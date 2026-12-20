@@ -9,8 +9,7 @@ namespace view\actions;
  * @param string $nonce CSP nonce for inline scripts
  * @return string Rendered HTML
  */
-// TODO: $exclude_p_low should be typed as bool or int, but call sites pass 0 (int) which PHP interpolates differently in JS strings ("0" vs ""). Fix call sites first, then add bool type hint.
-function get_slurm_queue(array $jobs, $exclude_p_low, string $nonce = '') : string {
+function get_slurm_queue(array $jobs, bool $exclude_p_low, string $nonce = '') : string {
     $contents = "<h2>Jobs</h2>";
 
     // Allow to exclude jobs of partition p_low
@@ -75,6 +74,8 @@ EOF;
 
     $valid_order_fields = ['job_id', 'user_name', 'priority', 'time_start'];
     $orderBy = in_array($_GET['orderby'] ?? '', $valid_order_fields, true) ? $_GET['orderby'] : 'job_id';
+    // Explicit "1"/"0", because a bool would be interpolated as "1"/"" into the JS below
+    $exclude_p_low_param = $exclude_p_low ? '1' : '0';
 
     $contents .= <<<EOF
 <div class="d-flex align-items-center gap-2">
@@ -96,7 +97,7 @@ EOF;
     const orderBySelect = document.getElementById("orderBySelect");
     const togglePLow = document.getElementById("show_p_low");
     toggle.checked = ("$preferred_view" === "table");
-    togglePLow.checked = ("$exclude_p_low" === "1");
+    togglePLow.checked = ("$exclude_p_low_param" === "1");
     orderBySelect.value = "$orderBy";
 
     
@@ -104,7 +105,7 @@ EOF;
         // Build new URL
         const newView = this.checked ? "table" : "compact";
         const url = `?action=jobs`+
-                    `&exclude_p_low=$exclude_p_low`+
+                    `&exclude_p_low=$exclude_p_low_param`+
                     `&preferred_view=`+newView+
                     `&orderby=`+orderBySelect.value;
 
@@ -126,7 +127,7 @@ EOF;
         // Build new URL
         const newView = this.value;
         const url = `?action=jobs`+
-                    `&exclude_p_low=$exclude_p_low`+
+                    `&exclude_p_low=$exclude_p_low_param`+
                     `&preferred_view=$preferred_view`+
                     `&orderby=`+newView;
 

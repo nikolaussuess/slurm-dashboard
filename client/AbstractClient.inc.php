@@ -225,6 +225,214 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
+    function get_accounts(): array {
+        $json = RequestFactory::newRequest()->request_json("accounts", 'slurmdb', static::api_version, 3600);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/accounts: ");
+
+        if( ! array_key_exists("accounts", $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve account list.",
+                TRUE,
+                "Response of GET /accounts does not contain a 'accounts' key. "
+            );
+        }
+
+        $accounts = [];
+        foreach ($json['accounts'] ?? [] as $json_account) {
+            $accounts[] = array(
+                'name'         => $json_account['name'],
+                'description'  => $json_account['description'] ?? '',
+                'organization' => $json_account['organization'] ?? '',
+                'coordinators' => array_map(fn($c) => $c['name'] ?? $c['user'] ?? '', $json_account['coordinators'] ?? []),
+                'flags'        => $json_account['flags'] ?? [],
+            );
+        }
+        return $accounts;
+    }
+
+    /** @inheritDoc */
+    function get_account(string $account_name): ?array {
+        $json = RequestFactory::newRequest()->request_json("account/{$account_name}", 'slurmdb', static::api_version);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/account/{$account_name}: ");
+
+        if( ! array_key_exists('accounts', $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve account $account_name from slurmdbd: ",
+                TRUE,
+                "Response of GET /slurmdb/account/{$account_name} does not contain a 'accounts' key."
+            );
+        }
+
+        $json_account = $json['accounts'][0] ?? NULL;
+        if ($json_account === NULL)
+            return NULL;
+
+        return array(
+            'name'         => $json_account['name'],
+            'description'  => $json_account['description'] ?? '',
+            'organization' => $json_account['organization'] ?? '',
+            'coordinators' => array_map(fn($c) => $c['name'] ?? $c['user'] ?? '', $json_account['coordinators'] ?? []),
+            'flags'        => $json_account['flags'] ?? [],
+        );
+    }
+
+    /** @inheritDoc */
+    function get_account_users(string $account_name): array {
+        $json  = RequestFactory::newRequest()->request_json(
+            "associations?account=" . urlencode($account_name), 'slurmdb', static::api_version
+        );
+        $users = [];
+        foreach ($json['associations'] ?? [] as $assoc) {
+            $user = $assoc['user'] ?? '';
+            if ($user !== '')
+                $users[] = $user;
+        }
+        sort($users);
+        return array_unique($users);
+    }
+
+    /** @inheritDoc */
+    function get_account_root_association(string $account_name): ?array {
+        // No "&user=" filter: slurmrestd treats an empty user filter as "any user" and then omits the
+        // account-level association (user=""). So the account-level association is picked in PHP.
+        $endpoint = "associations?account=" . urlencode($account_name) . "&cluster=" . urlencode(config('CLUSTER_NAME'));
+        $json = RequestFactory::newRequest()->request_json($endpoint, 'slurmdb', static::api_version);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/{$endpoint}: ");
+
+        if( ! array_key_exists('associations', $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve the association of account $account_name from slurmdbd: ",
+                TRUE,
+                "Response of GET /slurmdb/{$endpoint} does not contain a 'associations' key."
+            );
+        }
+
+        $json_assoc = NULL;
+        foreach ($json['associations'] as $assoc) {
+            if (($assoc['user'] ?? '') === '' && ($assoc['partition'] ?? '') === '') {
+                $json_assoc = $assoc;
+                break;
+            }
+        }
+        if ($json_assoc === NULL)
+            return NULL;
+
+        // Number object {set, infinite, number} -> int, NULL if not set or infinite
+        $number = fn(?array $n): ?int => ($n['set'] ?? FALSE) && !($n['infinite'] ?? FALSE) ? (int)$n['number'] : NULL;
+        // TRES list -> "cpu=8,mem=64G,gres/gpu=2" as shown by sacctmgr, NULL if empty. Memory is given in MiB.
+        $tres = fn(?array $list): ?string => empty($list) ? NULL : implode(',', array_map(
+            fn($t) => $t['type'] . ($t['name'] !== '' ? '/' . $t['name'] : '') . '='
+                . ($t['type'] === 'mem' && $t['count'] % 1024 === 0 ? ($t['count'] / 1024) . 'G' : $t['count'] . ($t['type'] === 'mem' ? 'M' : '')),
+            $list
+        ));
+        // The API names do not match the sacctmgr names: max.jobs.per.* are the Grp* limits (whole account),
+        // max.jobs.* the Max* limits (per user/job). Verified with sacctmgr for v0.0.40 and v0.0.43.
+        $max = $json_assoc['max'] ?? [];
+
+        return array(
+            'parent_account' => ($json_assoc['parent_account'] ?? '') !== '' ? $json_assoc['parent_account'] : NULL,
+            'lineage'        => $json_assoc['lineage'] ?? '',
+            'comment'        => $json_assoc['comment'] ?? '',
+            'flags'          => $json_assoc['flags'] ?? [],
+            'shares'         => isset($json_assoc['shares_raw']) ? (int)$json_assoc['shares_raw'] : NULL,
+            'priority'       => $number($json_assoc['priority'] ?? NULL),
+            'qos'            => $json_assoc['qos'] ?? [],
+            'default_qos'    => ($json_assoc['default']['qos'] ?? '') !== '' ? $json_assoc['default']['qos'] : NULL,
+            'limits'         => array(
+                'grp_jobs'              => $number($max['jobs']['per']['count'] ?? NULL),
+                'grp_submit_jobs'       => $number($max['jobs']['per']['submitted'] ?? NULL),
+                'grp_jobs_accrue'       => $number($max['jobs']['per']['accruing'] ?? NULL),
+                'grp_wall'              => $number($max['per']['account']['wall_clock'] ?? NULL),
+                'grp_tres'              => $tres($max['tres']['total'] ?? NULL),
+                'grp_tres_mins'         => $tres($max['tres']['group']['minutes'] ?? NULL),
+                'grp_tres_run_mins'     => $tres($max['tres']['group']['active'] ?? NULL),
+                'max_jobs'              => $number($max['jobs']['active'] ?? NULL),
+                'max_submit_jobs'       => $number($max['jobs']['total'] ?? NULL),
+                'max_jobs_accrue'       => $number($max['jobs']['accruing'] ?? NULL),
+                'max_wall'              => $number($max['jobs']['per']['wall_clock'] ?? NULL),
+                'max_tres_per_job'      => $tres($max['tres']['per']['job'] ?? NULL),
+                'max_tres_per_node'     => $tres($max['tres']['per']['node'] ?? NULL),
+                'max_tres_mins_per_job' => $tres($max['tres']['minutes']['per']['job'] ?? NULL),
+            ),
+        );
+    }
+
+    /** @inheritDoc */
+    function get_account_parents(): array {
+        // Returns all associations of the cluster (incl. user associations); only the account-level
+        // ones (empty user, no partition) carry the hierarchy.
+        $json = RequestFactory::newRequest()->request_json(
+            "associations?cluster=" . urlencode(config('CLUSTER_NAME')), 'slurmdb', static::api_version, 900
+        );
+        log_errors_and_warnings_in_slurmrestd_response($json, 'GET /slurmdb/associations: ');
+
+        $parents = [];
+        foreach ($json['associations'] ?? [] as $assoc) {
+            if (($assoc['user'] ?? '') === '' && ($assoc['partition'] ?? '') === '' && isset($assoc['account']))
+                $parents[$assoc['account']] = $assoc['parent_account'] ?? '';
+        }
+        return $parents;
+    }
+
+    /** @inheritDoc */
+    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos, bool $is_new = FALSE): bool {
+        $cluster = config('CLUSTER_NAME');
+
+        if ($is_new) {
+            // POST /accounts_association/ creates the account object and its root association in one call.
+            // Field names in assoc_rec_set differ from v0.0.43_assoc: parent/fairshare/defaultqos (not parent_account/shares_raw/default.qos).
+            $clusters_json  = RequestFactory::newRequest()->request_json("clusters", 'slurmdb', static::api_version, 3600);
+            $known_clusters = array_column($clusters_json['clusters'] ?? [], 'name');
+            if (!empty($known_clusters) && !in_array($cluster, $known_clusters, TRUE)) {
+                throw new \exceptions\ConfigurationError(
+                    "CLUSTER_NAME '$cluster' does not match any Slurm cluster.",
+                    "Known clusters: " . implode(', ', $known_clusters),
+                    "Configuration error: <kbd>CLUSTER_NAME</kbd> must match the internal Slurm cluster name exactly. "
+                    . "Known clusters: <kbd>" . htmlspecialchars(implode('</kbd>, <kbd>', $known_clusters), ENT_QUOTES, 'UTF-8') . "</kbd>"
+                );
+            }
+
+            $assoc_condition = ['accounts' => [$name], 'clusters' => [$cluster]];
+
+            // Only include 'association' when there is at least one field to set.
+            // json_encode([]) produces a JSON array "[]", not an object "{}"; omitting is safer.
+            $assoc_rec = [];
+            if ($parent_account !== NULL)
+                $assoc_rec['parent']     = $parent_account;
+            if ($shares !== NULL)
+                $assoc_rec['fairshare']  = $shares;
+            if ($default_qos !== NULL)
+                $assoc_rec['defaultqos'] = $default_qos;
+            if (!empty($assoc_rec))
+                $assoc_condition['association'] = $assoc_rec;
+
+            $body = [
+                'association_condition' => $assoc_condition,
+                'account' => [
+                    'description'  => $description,
+                    'organization' => $organization,
+                ],
+            ];
+            $json = RequestFactory::newRequest()->request_post_json("accounts_association", 'slurmdb', static::api_version, $body);
+            \utils\show_errors($json);
+            return empty($json['errors']);
+        }
+
+        // Edit path: POST /accounts/ with {"accounts": [...]} — the only format that reliably
+        // updates existing accounts. The documented association_condition+account format causes
+        // "Unable to resolve path" on this slurmrestd version.
+        // Fairshare, defaultqos, and parent_account cannot be changed for existing accounts via REST API.
+        $json = RequestFactory::newRequest()->request_post_json("accounts", 'slurmdb', static::api_version, [
+            'accounts' => [['name' => $name, 'description' => $description, 'organization' => $organization]],
+        ]);
+        \utils\show_errors($json);
+        return empty($json['errors']);
+    }
+
+    /** @inheritDoc */
     function get_partition_list(): array {
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurm/v0.0.43/partitions
         $json = RequestFactory::newRequest()->request_json("partitions", 'slurm', static::api_version, 900);
@@ -254,6 +462,201 @@ abstract class AbstractClient implements Client {
             );
         }
         return array_column($json['users'], 'name');
+    }
+
+    /** @inheritDoc */
+    function get_qos_list(): array {
+        $json = RequestFactory::newRequest()->request_json("qos", 'slurmdb', static::api_version, 3600);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/qos: ");
+
+        if( ! array_key_exists("qos", $json) ){
+            $this->_throw_RequestFailedException_on_error(
+                $json,
+                "Could not retrieve qos list.",
+                TRUE,
+                "Response of GET /qos does not contain a 'qos' key. "
+            );
+        }
+
+        return array_column($json['qos'], 'name');
+    }
+
+    /** @inheritDoc */
+    function save_user(string $username, string $default_account, array $new_associations = [], array $old_accounts = [], ?string $admin_level = NULL): bool {
+        $cluster = config('CLUSTER_NAME');
+
+        // Safety net: this method uses POST /users/ + POST /associations/. On a soft-deleted user
+        // this corrupts the slurmdb entry (user stays deleted=1, associations become active again),
+        // see create_user(). The edit page already blocks deleted users; this check
+        // also protects other callers. Deleted users must be re-added via create_user().
+        $check = RequestFactory::newRequest()->request_json(
+            "user/" . urlencode($username) . "?with_deleted",
+            'slurmdb', static::api_version, FALSE
+        );
+        if (in_array('DELETED', $check['users'][0]['flags'] ?? [], TRUE)) {
+            addError("User " . htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . " is deleted and cannot be edited. "
+                . "Re-add the user via the <a href=\"?action=users&amp;do=add\">\"Add user\" form</a> instead.");
+            return FALSE;
+        }
+
+        // Validate that CLUSTER_NAME matches an actual Slurm cluster name.
+        // config('CLUSTER_NAME') is used both as display name and as the slurmdb cluster identifier;
+        // they must be identical. Response is cached (TTL=3600s) so this adds no per-request overhead.
+        $clusters_json  = RequestFactory::newRequest()->request_json("clusters", 'slurmdb', static::api_version, 3600);
+        $known_clusters = array_column($clusters_json['clusters'] ?? [], 'name');
+        if (!empty($known_clusters) && !in_array($cluster, $known_clusters, TRUE)) {
+            throw new \exceptions\ConfigurationError(
+                "CLUSTER_NAME '$cluster' does not match any Slurm cluster.",
+                "Known clusters: " . implode(', ', $known_clusters),
+                "Configuration error: <kbd>CLUSTER_NAME</kbd> must match the internal Slurm cluster name exactly. "
+                . "Known clusters: <kbd>" . htmlspecialchars(implode('</kbd>, <kbd>', $known_clusters), ENT_QUOTES, 'UTF-8') . "</kbd>"
+            );
+        }
+
+        // Slurm refuses to remove an association that still has active (e.g. pending or running) jobs,
+        // but only in the last step below, after the other changes have already been saved. So check
+        // this before any write: the user is either saved completely or not at all.
+        $removed_accounts = array_diff($old_accounts, array_column($new_associations, 'account'));
+        if (!empty($removed_accounts)) {
+            // No cache: this must reflect the current queue
+            $jobs_json = RequestFactory::newRequest()->request_json("jobs", 'slurm', static::api_version, FALSE);
+            log_errors_and_warnings_in_slurmrestd_response($jobs_json, 'GET /slurm/jobs: ');
+            if (!array_key_exists('jobs', $jobs_json) || (empty($jobs_json['jobs']) && !empty($jobs_json['errors']))) {
+                $this->_throw_RequestFailedException_on_error(
+                    $jobs_json,
+                    'Could not check the active jobs of user ' . $username . '.',
+                    TRUE,
+                    "Response of GET /slurm/jobs does not contain a 'jobs' key or is empty with errors."
+                );
+            }
+
+            $active_jobs = [];
+            foreach ($jobs_json['jobs'] as $json_job) {
+                // A job in one of these states is finished; every other job in the queue is active.
+                if ($json_job['user_name'] === $username
+                    && in_array($json_job['account'], $removed_accounts, TRUE)
+                    && empty(array_intersect((array)$json_job['job_state'],
+                        ['BOOT_FAIL', 'CANCELLED', 'COMPLETED', 'DEADLINE', 'FAILED', 'NODE_FAIL', 'OUT_OF_MEMORY', 'PREEMPTED', 'TIMEOUT'])))
+                    $active_jobs[$json_job['account']][] = $json_job['job_id'];
+            }
+
+            if (!empty($active_jobs)) {
+                foreach ($active_jobs as $account => $job_ids) {
+                    addError("Account " . htmlspecialchars($account, ENT_QUOTES, 'UTF-8') . " cannot be removed from user "
+                        . htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . ", because the user has active jobs in it: "
+                        . implode(', ', array_map('intval', $job_ids)) . ". Cancel them or wait until they have finished.");
+                }
+                addError("Nothing was changed.");
+                return FALSE;
+            }
+        }
+
+        $success = TRUE;
+
+        // How the default account is set (all steps are restricted to $cluster):
+        //
+        // The default account is stored per cluster (is_def on the user's association). We set it ONLY
+        // via is_default in POST /associations/, which only affects the given cluster.
+        // POST /users/ with default.account is NOT used: it changes the default on EVERY cluster where
+        // the user has that account (like `sacctmgr modify user set defaultaccount=` without
+        // `where cluster=`), which is not what an edit on this cluster's dashboard should do.
+        //
+        // Pitfall: if is_default is set on an association that is CREATED in the same request,
+        // slurmdb is correct, but slurmctld keeps DefAccount=(null) for the user until it reloads its
+        // user list (e.g. when any other user is added). Until then, jobs without --account are
+        // rejected ("Invalid account or account/partition combination specified").
+        // Setting is_default on an association that ALREADY EXISTS is picked up by slurmctld.
+        // Hence two steps: 1) create new associations without default, 2) set is_default.
+        // QOS and limits are not managed by the dashboard: new associations get Slurm's defaults,
+        // existing associations keep theirs (see step 2). Manage them via sacctmgr.
+        if (!empty($new_associations)) {
+            // Which associations exist already? Ask slurmdb directly (no cache) instead of relying on
+            // $old_accounts, which comes from a (possibly cached) GET in the caller.
+            // GET /associations only returns ACTIVE associations.
+            $existing_json = RequestFactory::newRequest()->request_json(
+                "associations?user=" . urlencode($username) . "&cluster=" . urlencode($cluster),
+                'slurmdb', static::api_version, FALSE
+            );
+            $existing_accounts = [];
+            foreach ($existing_json['associations'] ?? [] as $assoc) {
+                if (($assoc['user'] ?? '') === $username && ($assoc['partition'] ?? '') === '')
+                    $existing_accounts[] = $assoc['account'] ?? '';
+            }
+
+            // Step 1: create the missing associations, WITHOUT setting the default.
+            $to_create = array_values(array_filter(
+                $new_associations, fn($assoc) => !in_array($assoc['account'], $existing_accounts, TRUE)
+            ));
+            if (!empty($to_create)) {
+                $assoc_list = array_map(fn($assoc) => [
+                    'account'    => $assoc['account'],
+                    'cluster'    => $cluster,
+                    'user'       => $username,
+                    'is_default' => FALSE,
+                ], $to_create);
+                $json = RequestFactory::newRequest()->request_post_json("associations", 'slurmdb', static::api_version, ['associations' => $assoc_list]);
+                \utils\show_errors($json);
+                if (!empty($json['errors']))
+                    return FALSE; // Step 2 would create them together with is_default (see pitfall above).
+            }
+
+            // Step 2: all associations exist now; mark the default one (and unmark the others).
+            //
+            // IMPORTANT: never POST a MINIMAL association object (account/cluster/user/is_default) for an
+            // EXISTING association: slurmrestd then clears all TRES-based limits of that association
+            // (GrpTRES, GrpTRESMins, GrpTRESRunMins, MaxTRES, MaxTRESPerNode, MaxTRESMins), while other
+            // limits, QOS and fairshare stay. Instead, read the full association objects (fresh, no cache)
+            // and send them back with only is_default changed, and only for associations whose
+            // is_default actually changes. A full round-trip keeps all limits.
+            $current_json = RequestFactory::newRequest()->request_json(
+                "associations?user=" . urlencode($username) . "&cluster=" . urlencode($cluster),
+                'slurmdb', static::api_version, FALSE
+            );
+            $changed = [];
+            foreach ($current_json['associations'] ?? [] as $assoc) {
+                if (($assoc['user'] ?? '') !== $username || ($assoc['partition'] ?? '') !== '')
+                    continue;
+                $want_default = ($assoc['account'] ?? '') === $default_account;
+                if ((bool)($assoc['is_default'] ?? FALSE) === $want_default)
+                    continue;
+                $assoc['is_default'] = $want_default;
+                $changed[] = $assoc;
+            }
+            if (!empty($changed)) {
+                $json = RequestFactory::newRequest()->request_post_json("associations", 'slurmdb', static::api_version, ['associations' => $changed]);
+                \utils\show_errors($json);
+                if (!empty($json['errors']))
+                    return FALSE; // do not remove associations (possibly the old default) if the default was not moved
+            }
+        }
+
+        // POST /slurmdb/{ver}/users — only for user properties that are not per cluster (admin level).
+        // Deliberately WITHOUT default.account, see above.
+        if ($admin_level !== NULL) {
+            $user = [
+                'name'                => $username,
+                'administrator_level' => [$admin_level], // slurmdb expects an array here
+            ];
+            $json = RequestFactory::newRequest()->request_post_json("users", 'slurmdb', static::api_version, ['users' => [$user]]);
+            \utils\show_errors($json);
+            if (!empty($json['errors']))
+                $success = FALSE;
+        }
+
+        // Remove associations no longer in the new set.
+        // Each association must be deleted individually; slurmdb has no bulk-replace endpoint.
+        foreach ($removed_accounts as $account) {
+            // DELETE /slurmdb/{ver}/associations?user=...&account=...&cluster=...
+            $endpoint = "associations?user=" . urlencode($username)
+                . "&account=" . urlencode($account)
+                . "&cluster=" . urlencode($cluster);
+            $json = RequestFactory::newRequest()->request_delete($endpoint, 'slurmdb', static::api_version);
+            \utils\show_errors($json);
+            if (!empty($json['errors']))
+                $success = FALSE;
+        }
+
+        return $success;
     }
 
     /** @inheritDoc */
@@ -382,7 +785,7 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
-    function get_user(string $user_name, bool $with_deleted = FALSE) : array {
+    function get_user(string $user_name, bool $with_deleted = FALSE) : ?array {
         $parameters = '?with_assocs';
         if($with_deleted)
             $parameters .= '&with_deleted';
@@ -400,8 +803,24 @@ abstract class AbstractClient implements Client {
             );
         }
 
-        // TODO: We should not just return the original array ...
-        return $json;
+        $json_user = $json['users'][0] ?? NULL;
+        if ($json_user === NULL)
+            return NULL;
+
+        return array(
+            'name'                => $json_user['name'],
+            // Slurm sets only one administrator level, although it is returned as an array
+            'administrator_level' => $json_user['administrator_level'][0] ?? 'None',
+            'default_account'     => ($json_user['default']['account'] ?? '') !== '' ? $json_user['default']['account'] : NULL,
+            'default_qos'         => ($json_user['default']['qos'] ?? '') !== '' ? $json_user['default']['qos'] : NULL,
+            'flags'               => $json_user['flags'] ?? [],
+            'associations'        => array_map(fn($a) => array(
+                'id'      => (int)$a['id'],
+                'account' => $a['account'],
+                'cluster' => $a['cluster'] ?? '',
+                'flags'   => $a['flags'] ?? [],
+            ), $json_user['associations'] ?? []),
+        );
     }
 
     /** @inheritDoc */
@@ -433,19 +852,41 @@ abstract class AbstractClient implements Client {
     }
 
     /** @inheritDoc */
-    function get_users() : array {
+    function get_users(bool $with_deleted = TRUE) : array {
+        $parameters = '?with_assocs';
+        if($with_deleted)
+            $parameters .= '&with_deleted';
+
         # curl --unix-socket /run/slurmrestd/slurmrestd.socket http://slurm/slurmdb/v0.0.40/users?with_assocs&with_deleted
-        $json = RequestFactory::newRequest()->request_json("users?with_assocs&with_deleted", 'slurmdb', static::api_version);
-        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/users?with_assocs&with_deleted: ");
+        $json = RequestFactory::newRequest()->request_json("users{$parameters}", 'slurmdb', static::api_version);
+        log_errors_and_warnings_in_slurmrestd_response($json, "GET /slurmdb/users{$parameters}: ");
         if ( ! array_key_exists('users', $json) || empty($json['users']) ) {
             $this->_throw_RequestFailedException_on_error(
                 $json,
                 "Could not retrieve user list.",
                 TRUE,
-                "Response of GET /slurmdb/users?with_assocs&with_deleted does not contain a 'users' key."
+                "Response of GET /slurmdb/users{$parameters} does not contain a 'users' key."
             );
         }
-        return $json['users'];
+
+        $users = [];
+        foreach ($json['users'] as $json_user) {
+            $users[] = array(
+                'name'                => $json_user['name'],
+                // Slurm sets only one administrator level, although it is returned as an array
+                'administrator_level' => $json_user['administrator_level'][0] ?? 'None',
+                'default_account'     => ($json_user['default']['account'] ?? '') !== '' ? $json_user['default']['account'] : NULL,
+                'default_qos'         => ($json_user['default']['qos'] ?? '') !== '' ? $json_user['default']['qos'] : NULL,
+                'flags'               => $json_user['flags'] ?? [],
+                'associations'        => array_map(fn($a) => array(
+                    'id'      => (int)$a['id'],
+                    'account' => $a['account'],
+                    'cluster' => $a['cluster'] ?? '',
+                    'flags'   => $a['flags'] ?? [],
+                ), $json_user['associations'] ?? []),
+            );
+        }
+        return $users;
     }
 
 
@@ -562,6 +1003,181 @@ abstract class AbstractClient implements Client {
 
         usort($reservations, fn($a, $b) => ($a['start_ts'] ?? 0) <=> ($b['start_ts'] ?? 0));
         return $reservations;
+    }
+
+    /** @inheritDoc */
+    function create_user(string $username, string $default_account, array $new_associations, ?string $admin_level): bool {
+        $cluster      = config('CLUSTER_NAME');
+        $new_accounts = array_column($new_associations, 'account');
+
+        // Background:
+        // If a user ever ran a job, DELETE /user/{name} only SOFT-deletes the user and its
+        // associations (deleted=1), because job records still reference the association ids.
+        // Without jobs the rows are removed completely and none of the following matters.
+        //
+        // A soft-deleted user can be re-added cleanly with POST /users_association/: slurmdbd runs
+        // "INSERT ... ON DUPLICATE KEY UPDATE deleted=0" for the user and for every association.
+        // This is the same code path that `sacctmgr add user` uses.
+        //
+        // But slurmdbd only commits if at least ONE association is actually added or reactivated.
+        // Otherwise it reports "Request didn't affect anything" (rc 1900, HTTP 304), and slurmrestd
+        // rolls back the whole request, including the un-delete of the user.
+        // That is exactly what happens with a "corrupt" user (user_table.deleted=1 but associations
+        // still active), as created by POST /users/ + POST /associations/ on a soft-deleted user.
+        // In that state the user can never be re-added with the same accounts. sacctmgr fails too,
+        // because it refuses beforehand ("Nothing added").
+        //
+        // Repair: soft-delete the user's still active associations on this cluster first. Then
+        // POST /users_association/ has to reactivate them, so the request counts as a change and the
+        // un-delete of the user is committed as well.
+        //
+        // The associations must be removed in ONE request (DELETE /associations?user=X&cluster=C):
+        // slurmdbd refuses to remove a user's DEFAULT association ("You can not remove the default
+        // account of a user", rc 7009) unless the same request removes ALL active associations of that
+        // user on the cluster. Deleting them one by one fails as soon as the default one is not the
+        // last one, and leaves a half-repaired state behind.
+
+        if ($username === '')
+            return FALSE; // Never send DELETE /associations without a user filter.
+
+        // Is the user known to slurmdb as soft-deleted? Without with_deleted, a deleted user is not
+        // returned at all. No caching here: this must reflect the current DB state.
+        $existing_json = RequestFactory::newRequest()->request_json(
+            "user/" . urlencode($username) . "?with_assocs&with_deleted",
+            'slurmdb', static::api_version, FALSE
+        );
+        log_errors_and_warnings_in_slurmrestd_response($existing_json, "GET /slurmdb/user/{$username}?with_assocs&with_deleted: ");
+        $existing_user = $existing_json['users'][0] ?? NULL;
+        $is_deleted    = $existing_user !== NULL && in_array('DELETED', $existing_user['flags'] ?? [], TRUE);
+
+        // GET /associations returns only ACTIVE associations (with_deleted is not supported there in
+        // v0.0.43). For a cleanly soft-deleted user this list is empty. For a corrupt user it contains
+        // the associations that were reactivated without the user.
+        $existing = RequestFactory::newRequest()->request_json(
+            "associations?user=" . urlencode($username) . "&cluster=" . urlencode($cluster),
+            'slurmdb', static::api_version, FALSE
+        );
+        $active_assocs = array_filter($existing['associations'] ?? [], fn($a) => ($a['account'] ?? '') !== '');
+
+        // Defensive: the user filter must have been applied. If anything else comes back, stop here
+        // instead of deleting associations that do not belong to this user.
+        foreach ($active_assocs as $assoc) {
+            if (($assoc['user'] ?? '') !== $username) {
+                addError("Unexpected association in response for user "
+                    . htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . ". Aborting.");
+                return FALSE;
+            }
+        }
+
+        if ($is_deleted && !empty($active_assocs)) {
+            // Deleted (corrupt) user: remove ALL its active associations on this cluster in one request,
+            // also those in the new set, so that the re-add below is guaranteed to change something.
+            log_msg("create_user: user '$username' is DELETED but has active associations on cluster '$cluster' ("
+                . implode(', ', array_column($active_assocs, 'account'))
+                . "). Removing them to repair the slurmdb entry before re-adding.",
+                LOG_WARNING, LOG_MODE_PHP | LOG_MODE_SYSLOG);
+            $endpoint = "associations?user=" . urlencode($username) . "&cluster=" . urlencode($cluster);
+            $json = RequestFactory::newRequest()->request_delete($endpoint, 'slurmdb', static::api_version);
+            \utils\show_errors($json);
+            if (!empty($json['errors']))
+                return FALSE;
+        }
+        elseif (!$is_deleted) {
+            // Active user: POST /users_association/ is add-only, so remove the associations that are
+            // not in the new set. (Not reached from the dashboard, which only calls create_user() for
+            // new or deleted users. Removing the user's default association this way fails with
+            // rc 7009, see above; use save_user() to change the accounts of an active user.)
+            foreach ($active_assocs as $assoc) {
+                $account = $assoc['account'];
+                if (in_array($account, $new_accounts, TRUE))
+                    continue;
+                $endpoint = "associations?user=" . urlencode($username)
+                    . "&account=" . urlencode($account)
+                    . "&cluster=" . urlencode($cluster);
+                $json = RequestFactory::newRequest()->request_delete($endpoint, 'slurmdb', static::api_version);
+                \utils\show_errors($json);
+                if (!empty($json['errors']))
+                    return FALSE;
+            }
+        }
+
+        // Note: corrupt associations of a deleted user on OTHER clusters are left untouched. They do
+        // not block the re-add, since the associations on this cluster are (re)activated below.
+
+        $body = [
+            'association_condition' => [
+                'accounts' => $new_accounts,
+                'clusters' => [$cluster],
+                'users'    => [$username],
+            ],
+            'user' => [
+                'defaultaccount' => $default_account,
+            ],
+        ];
+        if ($admin_level !== NULL && $admin_level !== 'None')
+            $body['user']['adminlevel'] = [$admin_level];
+
+        // Never use POST /users/ (+ POST /associations/) for a soft-deleted user: slurmrestd looks up
+        // the user WITH deleted entries, finds it and therefore runs a MODIFY instead of an ADD. The
+        // modify only touches rows with deleted=0, so it silently does nothing (errors: []), while
+        // POST /associations/ reactivates the associations. Result: the corrupt state described above.
+        $json = RequestFactory::newRequest()->request_post_json("users_association", 'slurmdb', static::api_version, $body);
+        \utils\show_errors($json);
+        return empty($json['errors']);
+    }
+
+    /** @inheritDoc */
+    function delete_account(string $account_name): bool {
+        $json = RequestFactory::newRequest()->request_delete("account/{$account_name}", 'slurmdb', static::api_version);
+        \utils\show_errors($json);
+        return empty($json['errors']);
+    }
+
+    /** @inheritDoc */
+    function delete_user(string $user_name): bool {
+        if ($user_name === '')
+            return FALSE; // Never send DELETE /associations without a user filter (see below).
+
+        // A "corrupt" user (user_table.deleted=1 but associations still active, see create_user())
+        // cannot be deleted with DELETE /user/{name}: slurmdbd only removes users with deleted=0,
+        // so nothing happens and slurmrestd answers HTTP 304. Instead, remove the remaining active
+        // associations. This leaves a cleanly soft-deleted user that can be re-added later.
+        $check = RequestFactory::newRequest()->request_json(
+            "user/" . urlencode($user_name) . "?with_deleted",
+            'slurmdb', static::api_version, FALSE
+        );
+        if (in_array('DELETED', $check['users'][0]['flags'] ?? [], TRUE)) {
+            // All clusters (no cluster filter): deleting a user affects every cluster. GET /associations
+            // only returns ACTIVE associations.
+            $existing = RequestFactory::newRequest()->request_json(
+                "associations?user=" . urlencode($user_name), 'slurmdb', static::api_version, FALSE
+            );
+            $active = array_filter($existing['associations'] ?? [], fn($a) => ($a['account'] ?? '') !== '');
+            if (empty($active)) {
+                addError("User " . htmlspecialchars($user_name, ENT_QUOTES, 'UTF-8') . " is already deleted.");
+                return FALSE;
+            }
+            foreach ($active as $assoc) {
+                if (($assoc['user'] ?? '') !== $user_name) { // Defensive: the user filter must have been applied.
+                    addError("Unexpected association in response for user "
+                        . htmlspecialchars($user_name, ENT_QUOTES, 'UTF-8') . ". Aborting.");
+                    return FALSE;
+                }
+            }
+            log_msg("delete_user: user '$user_name' is DELETED but has active associations. Removing them.",
+                LOG_WARNING, LOG_MODE_PHP | LOG_MODE_SYSLOG);
+            // One request for all associations: slurmdbd refuses to remove a default association
+            // unless all active associations of the user (per cluster) are removed together (rc 7009).
+            $json = RequestFactory::newRequest()->request_delete(
+                "associations?user=" . urlencode($user_name), 'slurmdb', static::api_version
+            );
+            \utils\show_errors($json);
+            return empty($json['errors']);
+        }
+
+        $json = RequestFactory::newRequest()->request_delete("user/" . urlencode($user_name), 'slurmdb', static::api_version);
+        \utils\show_errors($json);
+        return empty($json['errors']);
     }
 
     /** @inheritDoc */

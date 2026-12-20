@@ -95,6 +95,7 @@
                         opt.selected = !opt.selected;
                         renderChips();
                         renderOptions(input.value);
+                        notifyChange();
                     });
                 }
 
@@ -131,6 +132,14 @@
         }
 
         /**
+         * Fires a change event on the native select after the user changed the selection via the
+         * widget, as the browser does not do this for programmatic changes of opt.selected.
+         */
+        function notifyChange() {
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        /**
          * Rebuilds the chip row from the currently selected native options.
          */
         function renderChips() {
@@ -156,6 +165,7 @@
                     opt.selected = false;
                     renderChips();
                     renderOptions(input.value);
+                    notifyChange();
                 });
 
                 chip.appendChild(label);

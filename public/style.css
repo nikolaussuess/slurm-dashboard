@@ -667,6 +667,11 @@ footer {
     height: auto; /* override Bootstrap's fixed height */
 }
 
+/* Text inputs next to a multiselect widget get the same height as its control */
+.user-filter-form .form-control {
+    min-height: 44px;
+}
+
 .ms-chips {
     display: flex;
     flex-wrap: wrap;
@@ -752,6 +757,11 @@ footer {
     background-color: var(--bs-primary-border-subtle);
 }
 
+/* Suggestion highlighted via keyboard (user-autocomplete.js) */
+.ms-option.ac-active {
+    background-color: var(--dash-row-hover);
+}
+
 .ms-option.ms-no-results {
     color: var(--bs-secondary-color);
     cursor: default;
@@ -793,6 +803,31 @@ footer {
 .unusable-nodes-toggle.collapsed .label-less,
 .unusable-nodes-toggle:not(.collapsed) .label-more {
     display: none;
+}
+
+/* Account hierarchy: tree lines drawn with borders so they connect across table rows */
+.account-tree {
+    --tree-pad: .5rem;    /* cell padding of .table */
+    --tree-indent: 1.5rem;
+    position: relative;
+}
+.table-sm .account-tree {
+    --tree-pad: .25rem;   /* cell padding of .table-sm */
+}
+.account-tree .tree-line,
+.account-tree .tree-branch {
+    position: absolute;
+    top: -1px;            /* bridge the row border */
+    margin-left: .4rem;
+    border-left: 1px solid var(--bs-secondary-color);
+}
+.account-tree .tree-line {
+    bottom: 0;
+}
+.account-tree .tree-branch {
+    height: calc(50% + 1px);
+    width: calc(var(--tree-indent) - .6rem);
+    border-bottom: 1px solid var(--bs-secondary-color);
 }
 
 /* Reservation forms: show only the field (end time or duration) selected by the radio buttons */

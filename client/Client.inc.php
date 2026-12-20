@@ -75,6 +75,88 @@ interface Client{
     function get_account_list(): array;
 
     /**
+     * Returns all Slurm accounts with full details.
+     * @return array List of accounts, each in the format described in get_account().
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
+     */
+    function get_accounts(): array;
+
+    /**
+     * Returns details about a specific Slurm account.
+     * @param string $account_name Account name to look up.
+     * @return ?array NULL if the account does not exist, an associative array otherwise:
+     * <pre>
+     * array(
+     * 'name'         => $json_account['name'],
+     * 'description'  => $json_account['description'] ?? '',
+     * 'organization' => $json_account['organization'] ?? '',
+     * 'coordinators' => string[] (user names of the coordinators),
+     * 'flags'        => $json_account['flags'] ?? [],
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
+     */
+    function get_account(string $account_name): ?array;
+
+    /**
+     * Returns the account-level association for a given account (user field is empty) on CLUSTER_NAME.
+     * Grp* limits apply to the whole account, Max* limits are the defaults inherited by the user associations.
+     * @param string $account_name Account name.
+     * @return ?array NULL if the account has no account-level association, an associative array otherwise:
+     * <pre>
+     * array(
+     * 'parent_account' => ?string,  // NULL for a top-level account
+     * 'lineage'        => $json_assoc['lineage'] ?? '',  // e.g. "/science/testaccount/"
+     * 'comment'        => $json_assoc['comment'] ?? '',
+     * 'flags'          => $json_assoc['flags'] ?? [],
+     * 'shares'         => ?int,  // Fairshare (shares_raw)
+     * 'priority'       => ?int,  // NULL if not set
+     * 'qos'            => $json_assoc['qos'] ?? [],
+     * 'default_qos'    => ?string,
+     * 'limits'         => array(  // each NULL if not set; *_wall in minutes, *tres* as "cpu=8,mem=64G,gres/gpu=2"
+     *     'grp_jobs' => ?int, 'grp_submit_jobs' => ?int, 'grp_jobs_accrue' => ?int, 'grp_wall' => ?int,
+     *     'grp_tres' => ?string, 'grp_tres_mins' => ?string, 'grp_tres_run_mins' => ?string,
+     *     'max_jobs' => ?int, 'max_submit_jobs' => ?int, 'max_jobs_accrue' => ?int, 'max_wall' => ?int,
+     *     'max_tres_per_job' => ?string, 'max_tres_per_node' => ?string, 'max_tres_mins_per_job' => ?string,
+     * ),
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
+     */
+    function get_account_root_association(string $account_name): ?array;
+
+    /**
+     * Returns the parent account of every account on the configured cluster (CLUSTER_NAME),
+     * read from the account-level associations.
+     * @return array<string, string> Map of account name => parent account name. Accounts without a
+     *                               parent (e.g. root) map to an empty string. Empty if slurmdbd fails.
+     */
+    function get_account_parents(): array;
+
+    /**
+     * Returns the sorted, unique list of usernames that have an association under the given account.
+     * @param string $account_name Account name.
+     * @return string[] Sorted array of username strings.
+     */
+    function get_account_users(string $account_name): array;
+
+    /**
+     * Creates or updates a Slurm account in slurmdb.
+     * Create path (is_new=TRUE): POST /accounts_association (account + root association in one call).
+     * Edit path (is_new=FALSE): POST /accounts for description/organization, POST /associations for parent/shares/default_qos.
+     * @param string $name Account name.
+     * @param string $description Human-readable description.
+     * @param string $organization Organization name.
+     * @param array $coordinators Ignored — coordinators are not settable via the REST API.
+     * @param string|null $parent_account Parent account in the hierarchy, or NULL to leave unchanged.
+     * @param int|null $shares Fairshare weight, or NULL to leave unchanged.
+     * @param string|null $default_qos Default QOS for the account association, or NULL to leave unchanged.
+     * @param bool $is_new TRUE when creating a new account, FALSE for updates.
+     * @return bool TRUE if all API calls succeeded.
+     */
+    function save_account(string $name, string $description, string $organization, array $coordinators, ?string $parent_account, ?int $shares, ?string $default_qos, bool $is_new = FALSE): bool;
+
+    /**
      * Query the partition list as a list of strings.
      * @return array List of strings with the partition names.
      * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
@@ -87,6 +169,13 @@ interface Client{
      * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      */
     function get_users_list(): array;
+
+    /**
+     * Returns the list of QOS names.
+     * @return array List of strings with the QOS names.
+     */
+    function get_qos_list(): array;
+
 
     /**
      * Returns more detailed information about a specific job.
@@ -183,10 +272,28 @@ interface Client{
      * Queries information about user $user_name from slurmdb.
      * @param string $user_name The user to search for.
      * @param bool $with_deleted Whether deleted users should be queried, too (default FALSE).
-     * @return array Infos about the user.
+     * @return ?array NULL if the user does not exist (or is deleted and $with_deleted is FALSE), an associative array otherwise:
+     * <pre>
+     * array(
+     * 'name'                => $json_user['name'],
+     * 'administrator_level' => $json_user['administrator_level'][0] ?? 'None', // 'None', 'Operator' or 'Administrator'
+     * 'default_account'     => ?string,
+     * 'default_qos'         => ?string,
+     * 'flags'               => $json_user['flags'] ?? [], // e.g. ['DELETED']
+     * 'associations'        => array(
+     *     array(
+     *     'id'      => (int)$json_assoc['id'],
+     *     'account' => $json_assoc['account'],
+     *     'cluster' => $json_assoc['cluster'] ?? '',
+     *     'flags'   => $json_assoc['flags'] ?? [],
+     *     ), ...
+     * ),
+     * );
+     * </pre>
+     * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      * @unstable
      */
-    function get_user(string $user_name, bool $with_deleted = FALSE) : array;
+    function get_user(string $user_name, bool $with_deleted = FALSE) : ?array;
 
     /**
      * Lists the accounts of a user on the cluster CLUSTER_NAME together with their ancestor accounts.
@@ -200,12 +307,14 @@ interface Client{
     function get_user_account_lineages(string $user_name) : array;
 
     /**
-     * Get a list of all slurm users from slurmdb.
-     * @return array of slurm users.
+     * Get a list of all slurm users from slurmdb, including their associations.
+     * @param bool $with_deleted Whether deleted users are included. Note: with TRUE, the associations
+     *                           also contain soft-deleted ones, without any flag marking them as deleted.
+     * @return array List of users, each in the format described in get_user().
      * @throws \exceptions\RequestFailedException If slurmdbd is down or the response is malformed.
      * @unstable
      */
-    function get_users() : array;
+    function get_users(bool $with_deleted = TRUE) : array;
 
     /**
      * Get information about a compute-node.
@@ -340,6 +449,49 @@ interface Client{
      * @throws \exceptions\RequestFailedException If slurmctld is down or the response is malformed.
      */
     function get_fairshare(?string $user_name) : array;
+
+    /**
+     * Updates an existing (not deleted) Slurm user in slurmdb. Use create_user() for new or deleted users.
+     * Posts all selected associations (Slurm upserts), removes dropped ones, and sets user-level properties.
+     * Associations and the default account are only changed on the configured cluster (CLUSTER_NAME).
+     * @param string $username Slurm username.
+     * @param string $default_account Default account for the user.
+     * @param array $new_associations Associations to set, each with keys:
+     *   'account' (string), 'qos' (string[]), 'default_qos' (string).
+     * @param array $old_accounts Flat list of current account names; used to compute removals on edit.
+     * @param ?string $admin_level Administrator level ('None', 'Operator', 'Administrator'), or NULL for 'None'.
+     * @return bool TRUE on success. FALSE if a step failed (errors are shown via addError()); if an account to be
+     *              removed still has active jobs of the user, FALSE is returned before anything is changed.
+     * @throws \exceptions\RequestFailedException If the job queue cannot be read to check for active jobs.
+     */
+    function save_user(string $username, string $default_account, array $new_associations = [], array $old_accounts = [], ?string $admin_level = NULL): bool;
+
+    /**
+     * Create a new Slurm user with associations via POST /users_association/.
+     * Also re-adds a soft-deleted user (one that had jobs before being deleted) and repairs a
+     * "corrupt" user (user deleted, but associations still active) before re-adding it.
+     * See the comments in AbstractClient::create_user() for details.
+     * @param string $username Slurm username.
+     * @param string $default_account Default account for the user.
+     * @param array $new_associations Associations to set, each with key 'account'.
+     * @param ?string $admin_level Administrator level ('None', 'Operator', 'Administrator'), or NULL for 'None'.
+     * @return bool TRUE on success, FALSE if slurmrestd reported errors.
+     */
+    function create_user(string $username, string $default_account, array $new_associations, ?string $admin_level): bool;
+
+    /**
+     * Delete a Slurm account from slurmdb.
+     * @param string $account_name Name of the account to delete.
+     * @return bool TRUE on success, FALSE if slurmrestd reported errors.
+     */
+    function delete_account(string $account_name): bool;
+
+    /**
+     * Delete a Slurm user from slurmdb.
+     * @param string $user_name Name of the user to delete.
+     * @return bool TRUE on success, FALSE if slurmrestd reported errors.
+     */
+    function delete_user(string $user_name): bool;
 
     /**
      * Cancel a job.

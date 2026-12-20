@@ -34,6 +34,7 @@ services:
       # LDAP_BASE: "cn=users,dc=i,dc=example,dc=com"
       # LDAP_ADMIN_USER: ldapadmin
       # LDAP_ADMIN_PASSWORD: secret
+      # LDAP_USER_FILTER: "(objectClass=posixAccount)"  # optional, restricts login and suggestions; empty = all users
 
       # --- Local / SSH authentication (optional) ---
       # SSH_SERVER_URL: slurm01.example.com

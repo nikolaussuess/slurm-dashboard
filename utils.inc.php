@@ -326,11 +326,38 @@ function format_nullable_int(?int $value, string $suffix = ''): string {
     return $value === NULL ? '' : (number_format($value, 0, ',', '.') . $suffix);
 }
 
+function is_valid_account_name(string $name): bool {
+    return preg_match('/^[a-z_][a-z0-9_-]{0,254}$/', $name) === 1;
+}
+
 function is_valid_username(string $username): bool {
     // Pattern: ^[a-z_]([a-z0-9_-]{0,31}|[a-z0-9_-]{0,30}\$)$
     // Copy from \auth\auth.inc.php
     $pattern = '/^[a-z_]([a-z0-9_-]{0,31}|[a-z0-9_-]{0,30}\\$)$/';
     return preg_match($pattern, $username) === 1;
+}
+
+/**
+ * Filters a user list as returned by Client::get_users().
+ * @param array $users User list as returned by Client::get_users().
+ * @param array<string, string[]> $active_accounts Accounts of the ACTIVE associations per user name.
+ *                                                 Users missing here have no active association.
+ * @param string $name Case-insensitive substring the user name must contain; '' disables the name filter.
+ * @param string[] $accounts The user must have an active association with at least one of these accounts;
+ *                           [] disables the account filter.
+ * @param bool $show_deleted Whether users with the DELETED flag are kept.
+ * @return array The users matching all filters, re-indexed.
+ */
+function filter_users(array $users, array $active_accounts, string $name, array $accounts, bool $show_deleted): array {
+    return array_values(array_filter($users, function (array $user) use ($active_accounts, $name, $accounts, $show_deleted): bool {
+        if (!$show_deleted && in_array('DELETED', $user['flags'] ?? [], TRUE))
+            return FALSE;
+        if ($name !== '' && stripos($user['name'], $name) === FALSE)
+            return FALSE;
+        if (!empty($accounts) && empty(array_intersect($active_accounts[$user['name']] ?? [], $accounts)))
+            return FALSE;
+        return TRUE;
+    }));
 }
 
 /**

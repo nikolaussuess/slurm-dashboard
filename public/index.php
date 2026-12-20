@@ -268,6 +268,35 @@ if( isset($_SESSION['USER']) ){
             $title = "List of users";
             $do = $_GET['do'] ?? NULL;
 
+            // Username suggestions from LDAP for the add-user form (JSON, see user-autocomplete.js)
+            if ($do === 'suggest') {
+                header('Content-Type: application/json; charset=utf-8');
+                $query = trim($_GET['q'] ?? '');
+
+                if ( ! \auth\current_user_is_admin()) {
+                    http_response_code(403);
+                    echo json_encode(['users' => []]);
+                    exit;
+                }
+                // Short queries would match nearly everyone; long ones cannot be usernames or names.
+                if ( ! \auth\LDAP::is_supported() || strlen($query) < 2 || strlen($query) > 64) {
+                    echo json_encode(['users' => []]);
+                    exit;
+                }
+
+                try {
+                    $suggestions = (new \auth\LDAP())->search_usernames($query, $dao->get_users_list(), 15);
+                } catch (\exceptions\AuthenticationError | \exceptions\RequestFailedException $e) {
+                    // LDAP or slurmrestd unavailable: answer with JSON instead of the HTML error page
+                    http_response_code(503);
+                    log_msg("Username suggestions failed: " . $e->getMessage(), LOG_WARNING, LOG_MODE_PHP);
+                    $suggestions = [];
+                }
+                // Invalid UTF-8 in LDAP data would otherwise make json_encode() return FALSE (empty body)
+                echo json_encode(['users' => $suggestions], JSON_INVALID_UTF8_SUBSTITUTE);
+                exit;
+            }
+
             // Add user
             if ($do === 'add') {
                 $title = "Add new user";
@@ -1185,6 +1214,7 @@ if( isset($_SESSION['USER']) ){
     <script src="/theme.js"></script>
     <script src="/multiselect.js"></script>
     <script src="/table-header.js"></script>
+    <script src="/user-autocomplete.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#2457A6">
 </head>

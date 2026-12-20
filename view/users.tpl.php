@@ -287,7 +287,15 @@ function get_user_form(bool $is_edit, ?array $user_arr, array $all_accounts): st
     } else {
         // The username pattern mirrors \utils\is_valid_username() for early client-side feedback.
         $username_field = '<input type="text" class="form-control" id="username" name="username"'
-            . ' placeholder="e.g. johndoe" required pattern="[a-z_][a-z0-9_\\-]{0,31}">';
+            . ' placeholder="e.g. johndoe" required pattern="[a-z_][a-z0-9_\\-]{0,31}"';
+        // With LDAP, user-autocomplete.js suggests LDAP users. The field stays free text, so that
+        // users who are not in LDAP (e.g. local users) can still be added.
+        if (\auth\LDAP::is_supported()) {
+            $username_field .= ' autocomplete="off" data-suggest-url="?action=users&amp;do=suggest">'
+                . '<div class="form-text">Suggestions come from LDAP. Users that are not in LDAP can be entered manually.</div>';
+        } else {
+            $username_field .= '>';
+        }
         $form_action    = "?action=users&do=add";
         $submit_label   = "Add User";
         $cancel_url     = "?action=users";

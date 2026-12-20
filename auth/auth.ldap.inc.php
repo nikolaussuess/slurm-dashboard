@@ -181,6 +181,43 @@ namespace auth {
             return $entries;
         }
 
+        /**
+         * Searches users whose uid starts with $query or whose display name contains it, e.g. for
+         * username suggestions.
+         * @param string $query Search text; LDAP special characters are escaped.
+         * @param array $exclude Uids to leave out of the result, e.g. existing Slurm users.
+         * @param int $limit Maximum number of users to return.
+         * @return array List of ['uid' => ..., 'name' => display name or ''], sorted by uid.
+         *               Uids that are not valid Unix usernames are left out.
+         * @throws AuthenticationError If the LDAP search fails
+         */
+        function search_usernames(string $query, array $exclude, int $limit): array {
+            $escaped_query = ldap_escape($query, '', LDAP_ESCAPE_FILTER);
+            $filter = "(|(uid=$escaped_query*)(displayName=*$escaped_query*))";
+
+            // Ask for more entries than needed, as excluded users are only dropped afterwards.
+            // @ suppresses the "Partial search results returned: Sizelimit exceeded" warning.
+            $result = @ldap_search($this->ldapConn, config('LDAP_BASE'), $filter, ["uid", "displayName"],
+                0, $limit + count($exclude));
+            if ($result === FALSE) {
+                throw new AuthenticationError(
+                    "LDAP ERROR: Could not search users.",
+                    'ldap_search() failed: ' . ldap_error($this->ldapConn)
+                );
+            }
+
+            $users = array();
+            $entries = ldap_get_entries($this->ldapConn, $result);
+            for ($i = 0; $i < $entries['count']; $i++) {
+                $uid = $entries[$i]['uid'][0] ?? '';
+                if (\auth\validate_username($uid) && !in_array($uid, $exclude, TRUE))
+                    $users[$uid] = ['uid' => $uid, 'name' => $entries[$i]['displayname'][0] ?? ''];
+            }
+
+            ksort($users);
+            return array_slice(array_values($users), 0, $limit);
+        }
+
         function __destruct(){
             ldap_unbind($this->ldapConn);
         }

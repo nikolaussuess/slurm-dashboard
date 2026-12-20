@@ -753,6 +753,11 @@ footer {
     background-color: var(--bs-primary-border-subtle);
 }
 
+/* Suggestion highlighted via keyboard (user-autocomplete.js) */
+.ms-option.ac-active {
+    background-color: var(--dash-row-hover);
+}
+
 .ms-option.ms-no-results {
     color: var(--bs-secondary-color);
     cursor: default;

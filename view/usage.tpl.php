@@ -888,11 +888,8 @@ function get_nodes_list(\client\Client $dao): string {
     if (empty($nodes))
         return '<p class="text-muted">There are no nodes.</p>';
 
-    // The GPU column is only shown if the cluster has GPUs
-    $has_gpus = array_sum(array_map(fn($n) => \utils\count_gpus($n['gres']), $nodes)) > 0;
     $contents = '<div class="table-responsive tableFixHead"><table class="table" id="nodetable-table"><thead><tr>'
-        . '<th>Node</th><th>State</th><th>Partitions</th><th>CPUs</th><th>Memory</th>'
-        . ($has_gpus ? '<th>GPUs</th>' : '') . '<th>Reason</th><th>Reservation</th><th></th>'
+        . '<th>Node</th><th>State</th><th>Partitions</th><th>CPUs</th><th>Memory</th><th>GPUs</th><th></th>'
         . '</tr></thead><tbody>';
     foreach ($nodes as $node) {
         $name_e = htmlspecialchars($node['node_name'], ENT_QUOTES, 'UTF-8');
@@ -905,13 +902,25 @@ function get_nodes_list(\client\Client $dao): string {
                 array_filter($node['partitions'], fn($p) => $p !== '?'))) . '</td>'
             . '<td>' . (int)$node['alloc_cpus'] . ' / ' . (int)$node['cpus'] . '</td>'
             . '<td>' . number_format((int)$node['mem_alloc'], 0, '.', ',') . ' / ' . number_format((int)$node['mem_total'], 0, '.', ',') . ' MiB</td>'
-            . ($has_gpus ? '<td>' . \utils\count_gpus($node['gres_used']) . ' / ' . \utils\count_gpus($node['gres']) . '</td>' : '')
-            . '<td class="breakable">' . htmlspecialchars($node['reason'] ?? '', ENT_QUOTES, 'UTF-8') . '</td>'
-            . '<td>' . htmlspecialchars($node['reservation'], ENT_QUOTES, 'UTF-8') . '</td>'
+            . '<td><span data-bs-toggle="tooltip" data-bs-html="true" title="' . _node_gres_tooltip($node) . '">'
+                . \utils\count_gpus($node['gres_used']) . ' / ' . \utils\count_gpus($node['gres']) . '</span></td>'
             . '<td><a href="?action=nodes&node_name=' . $name_e . '" class="btn btn-sm btn-outline-primary">Details</a></td>'
             . '</tr>';
     }
     return $contents . '</tbody></table></div>';
+}
+
+/**
+ * Lists the GRES types of a node with their usage, for a tooltip.
+ * @param array $node Node as returned by Client::get_node_info().
+ * @return string HTML of the tooltip, escaped for a title attribute; one line per GRES type, e.g. "gpu:a100: 1 / 2 used".
+ */
+function _node_gres_tooltip(array $node): string {
+    $used = \utils\parse_gres($node['gres_used']);
+    $lines = [];
+    foreach (\utils\parse_gres($node['gres']) as $type => $total)
+        $lines[] = htmlspecialchars($type, ENT_QUOTES, 'UTF-8') . ': ' . ($used[$type] ?? 0) . ' / ' . $total . ' used';
+    return htmlspecialchars(empty($lines) ? 'No GRES configured' : implode('<br>', $lines), ENT_QUOTES, 'UTF-8');
 }
 
 /**

@@ -322,6 +322,27 @@ function count_gpus(?string $gres): int {
     return (int)array_sum($matches[1]);
 }
 
+/**
+ * Splits a Slurm GRES string into its types and counts.
+ * Handles e.g. "gpu:2", "gpu:a100:2(S:0-1)" and "gpu:a100:2(IDX:0,1),gpu:b200:1(IDX:0),shard:8".
+ *
+ * @param ?string $gres GRES string of a node
+ * @return array<string, int> Map of GRES type (e.g. "gpu:a100" or "shard") => count; empty if the string is empty
+ */
+function parse_gres(?string $gres): array {
+    $result = [];
+    // Commas inside parentheses (e.g. IDX:0,1) do not separate entries
+    foreach (preg_split('/,(?![^(]*\))/', $gres ?? '') as $entry) {
+        $segments = explode(':', preg_replace('/\(.*\)$/', '', trim($entry)));
+        if ($segments === [''])
+            continue;
+        $count = count($segments) > 1 && ctype_digit(end($segments)) ? (int)array_pop($segments) : 1;
+        $name = implode(':', $segments);
+        $result[$name] = ($result[$name] ?? 0) + $count;
+    }
+    return $result;
+}
+
 function format_nullable_int(?int $value, string $suffix = ''): string {
     return $value === NULL ? '' : (number_format($value, 0, ',', '.') . $suffix);
 }
